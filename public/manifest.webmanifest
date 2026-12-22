@@ -1,0 +1,17 @@
+{
+  "name": "CashBranch — Симулятор личных финансов",
+  "short_name": "CashBranch",
+  "description": "100% локальный мультивалютный симулятор cash-flow и веток сценариев",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
