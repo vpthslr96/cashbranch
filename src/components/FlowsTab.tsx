@@ -206,140 +206,171 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeScenario }) => {
           onSubmit={handleAdd}
           className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-950/60"
         >
-          <input
-            type="text"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Название (напр. Зарплата, Аренда)"
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-
-          <div className="flex gap-2">
-            <select
-              value={kind}
-              onChange={(e) => {
-                const k = e.target.value as FlowKind;
-                setKind(k);
-                setCategory(k === 'income' ? 'salary' : 'living');
-              }}
-              className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            >
-              <option value="income">Доход (+)</option>
-              <option value="expense">Расход (−)</option>
-            </select>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as FlowCategory)}
-              className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            >
-              {Object.entries(CATEGORY_LABELS).map(([k, l]) => (
-                <option key={k} value={k}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Название потока
+            </label>
             <input
-              type="number"
+              type="text"
               required
-              min={0}
-              step="any"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="Сумма"
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Напр. Зарплата, Аренда"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            >
-              {currencies.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
           </div>
 
-          <div className="flex gap-2">
-            <select
-              value={frequency}
-              onChange={(e) => setFrequency(e.target.value as RecurrenceFrequency)}
-              className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            >
-              {Object.entries(FREQ_LABELS).map(([k, l]) => (
-                <option key={k} value={k}>
-                  {l}
-                </option>
-              ))}
-            </select>
-
-            {(frequency === 'monthly' || frequency === 'quarterly' || frequency === 'yearly') && (
-              <input
-                type="number"
-                min={1}
-                max={31}
-                value={dayOfMonth}
-                onChange={(e) => setDayOfMonth(e.target.value)}
-                title="День месяца"
-                placeholder="День"
-                className="h-9 w-16 rounded-lg border border-slate-200 bg-white px-2 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            )}
-
-            {frequency === 'weekly' && (
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Тип
+              </label>
               <select
-                value={dayOfWeek}
-                onChange={(e) => setDayOfWeek(e.target.value)}
-                className="h-9 w-16 rounded-lg border border-slate-200 bg-white px-1.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                value={kind}
+                onChange={(e) => {
+                  const k = e.target.value as FlowKind;
+                  setKind(k);
+                  setCategory(k === 'income' ? 'salary' : 'living');
+                }}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               >
-                {WEEKDAYS.map((wd, idx) => (
-                  <option key={wd} value={idx}>
-                    {wd}
+                <option value="income">Доход (+)</option>
+                <option value="expense">Расход (−)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Категория
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as FlowCategory)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              >
+                {Object.entries(CATEGORY_LABELS).map(([k, l]) => (
+                  <option key={k} value={k}>
+                    {l}
                   </option>
                 ))}
               </select>
-            )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-400">Старт:</span>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Сумма и валюта
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                required
+                min={0}
+                step="any"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="0"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <select
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              >
+                {currencies.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Частота и день
+            </label>
+            <div className="flex gap-2">
+              <select
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value as RecurrenceFrequency)}
+                className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              >
+                {Object.entries(FREQ_LABELS).map(([k, l]) => (
+                  <option key={k} value={k}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+
+              {(frequency === 'monthly' || frequency === 'quarterly' || frequency === 'yearly') && (
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={dayOfMonth}
+                  onChange={(e) => setDayOfMonth(e.target.value)}
+                  title="День месяца"
+                  placeholder="День"
+                  className="h-9 w-16 rounded-lg border border-slate-200 bg-white px-2 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              )}
+
+              {frequency === 'weekly' && (
+                <select
+                  value={dayOfWeek}
+                  onChange={(e) => setDayOfWeek(e.target.value)}
+                  className="h-9 w-16 rounded-lg border border-slate-200 bg-white px-1.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  {WEEKDAYS.map((wd, idx) => (
+                    <option key={wd} value={idx}>
+                      {wd}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Дата начала
+            </label>
             <input
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-400">Конец:</span>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Дата окончания (опц.)
+            </label>
             <input
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Индексация (%/год)
+            </label>
             <input
               type="number"
               step="0.5"
               value={annualGrowthPct}
               onChange={(e) => setAnnualGrowthPct(e.target.value)}
-              placeholder="Индексация %/год"
-              title="Ежегодная индексация в %"
+              placeholder="0"
               className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="flex flex-col gap-1 pb-1">
               {kind === 'expense' && (
                 <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <input
@@ -395,116 +426,156 @@ export const FlowsTab: React.FC<FlowsTabProps> = ({ activeScenario }) => {
                   onSubmit={(e) => commitEdit(e, flow.id)}
                   className="grid grid-cols-1 gap-2.5 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:bg-slate-950/60"
                 >
-                  <input
-                    type="text"
-                    required
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                  <div className="flex gap-2">
-                    <select
-                      value={editKind}
-                      onChange={(e) => setEditKind(e.target.value as FlowKind)}
-                      className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      <option value="income">Доход (+)</option>
-                      <option value="expense">Расход (−)</option>
-                    </select>
-                    <select
-                      value={editCategory}
-                      onChange={(e) => setEditCategory(e.target.value as FlowCategory)}
-                      className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      {Object.entries(CATEGORY_LABELS).map(([k, l]) => (
-                        <option key={k} value={k}>
-                          {l}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Название потока
+                    </label>
                     <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={editAmount}
-                      onChange={(e) => setEditAmount(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      type="text"
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
-                    <select
-                      value={editCurrency}
-                      onChange={(e) => setEditCurrency(e.target.value)}
-                      className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      {currencies.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
                   </div>
-                  <div className="flex gap-2">
-                    <select
-                      value={editFrequency}
-                      onChange={(e) => setEditFrequency(e.target.value as RecurrenceFrequency)}
-                      className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      {Object.entries(FREQ_LABELS).map(([k, l]) => (
-                        <option key={k} value={k}>
-                          {l}
-                        </option>
-                      ))}
-                    </select>
-                    {(editFrequency === 'monthly' ||
-                      editFrequency === 'quarterly' ||
-                      editFrequency === 'yearly') && (
-                      <input
-                        type="number"
-                        min={1}
-                        max={31}
-                        value={editDayOfMonth}
-                        onChange={(e) => setEditDayOfMonth(e.target.value)}
-                        className="h-8 w-14 rounded-lg border border-slate-200 bg-white px-2 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      />
-                    )}
-                    {editFrequency === 'weekly' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Тип
+                      </label>
                       <select
-                        value={editDayOfWeek}
-                        onChange={(e) => setEditDayOfWeek(e.target.value)}
-                        className="h-8 w-14 rounded-lg border border-slate-200 bg-white px-1 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        value={editKind}
+                        onChange={(e) => setEditKind(e.target.value as FlowKind)}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       >
-                        {WEEKDAYS.map((wd, idx) => (
-                          <option key={wd} value={idx}>
-                            {wd}
+                        <option value="income">Доход (+)</option>
+                        <option value="expense">Расход (−)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Категория
+                      </label>
+                      <select
+                        value={editCategory}
+                        onChange={(e) => setEditCategory(e.target.value as FlowCategory)}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        {Object.entries(CATEGORY_LABELS).map(([k, l]) => (
+                          <option key={k} value={k}>
+                            {l}
                           </option>
                         ))}
                       </select>
-                    )}
+                    </div>
                   </div>
-                  <input
-                    type="date"
-                    value={editStartDate}
-                    onChange={(e) => setEditStartDate(e.target.value)}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                  <input
-                    type="date"
-                    value={editEndDate}
-                    onChange={(e) => setEditEndDate(e.target.value)}
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={editGrowth}
-                    onChange={(e) => setEditGrowth(e.target.value)}
-                    placeholder="Индексация %/год"
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                  <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Сумма и валюта
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={editAmount}
+                        onChange={(e) => setEditAmount(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                      <select
+                        value={editCurrency}
+                        onChange={(e) => setEditCurrency(e.target.value)}
+                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        {currencies.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Частота и день
+                    </label>
+                    <div className="flex gap-2">
+                      <select
+                        value={editFrequency}
+                        onChange={(e) => setEditFrequency(e.target.value as RecurrenceFrequency)}
+                        className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        {Object.entries(FREQ_LABELS).map(([k, l]) => (
+                          <option key={k} value={k}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                      {(editFrequency === 'monthly' ||
+                        editFrequency === 'quarterly' ||
+                        editFrequency === 'yearly') && (
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={editDayOfMonth}
+                          onChange={(e) => setEditDayOfMonth(e.target.value)}
+                          className="h-8 w-14 rounded-lg border border-slate-200 bg-white px-2 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      )}
+                      {editFrequency === 'weekly' && (
+                        <select
+                          value={editDayOfWeek}
+                          onChange={(e) => setEditDayOfWeek(e.target.value)}
+                          className="h-8 w-14 rounded-lg border border-slate-200 bg-white px-1 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          {WEEKDAYS.map((wd, idx) => (
+                            <option key={wd} value={idx}>
+                              {wd}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Дата начала
+                    </label>
+                    <input
+                      type="date"
+                      value={editStartDate}
+                      onChange={(e) => setEditStartDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Дата окончания (опц.)
+                    </label>
+                    <input
+                      type="date"
+                      value={editEndDate}
+                      onChange={(e) => setEditEndDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Индексация (%/год)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={editGrowth}
+                      onChange={(e) => setEditGrowth(e.target.value)}
+                      placeholder="0"
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="flex items-end justify-between gap-2">
                     {editKind === 'expense' ? (
-                      <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                      <label className="mb-1.5 flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                         <input
                           type="checkbox"
                           checked={editEssential}

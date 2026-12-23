@@ -183,52 +183,66 @@ export const EventsTab: React.FC<EventsTabProps> = ({ activeScenario, sim }) => 
             onSubmit={handleAddGoal}
             className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-950/60"
           >
-            <input
-              type="text"
-              required
-              value={goalName}
-              onChange={(e) => setGoalName(e.target.value)}
-              placeholder="Название цели (напр. Резерв 50k)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <div className="flex gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Название цели
+              </label>
               <input
-                type="number"
+                type="text"
                 required
-                min={1}
-                step="any"
-                value={goalTarget}
-                onChange={(e) => setGoalTarget(e.target.value)}
-                placeholder="Целевая сумма"
-                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                value={goalName}
+                onChange={(e) => setGoalName(e.target.value)}
+                placeholder="Напр. Резерв 50k"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
-              <select
-                value={goalCurrency}
-                onChange={(e) => setGoalCurrency(e.target.value)}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              >
-                {currencies.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-slate-400">Дедлайн:</span>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Целевая сумма и валюта
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  step="any"
+                  value={goalTarget}
+                  onChange={(e) => setGoalTarget(e.target.value)}
+                  placeholder="0"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <select
+                  value={goalCurrency}
+                  onChange={(e) => setGoalCurrency(e.target.value)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  {currencies.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Дедлайн (опц.)
+              </label>
               <input
                 type="date"
                 value={goalDate}
                 onChange={(e) => setGoalDate(e.target.value)}
-                className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
-            <button
-              type="submit"
-              className="h-9 rounded-lg bg-violet-600 px-4 text-xs font-semibold text-white hover:bg-violet-500"
-            >
-              Создать цель
-            </button>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                className="h-9 w-full rounded-lg bg-violet-600 px-4 text-xs font-semibold text-white hover:bg-violet-500"
+              >
+                Создать цель
+              </button>
+            </div>
           </form>
         )}
 
@@ -434,55 +448,75 @@ export const EventsTab: React.FC<EventsTabProps> = ({ activeScenario, sim }) => 
             onSubmit={handleAdd}
             className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800 dark:bg-slate-950/60"
           >
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Название (напр. Отпуск)"
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <select
-              value={kind}
-              onChange={(e) => setKind(e.target.value as FlowKind)}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            >
-              <option value="expense">Трата / цель (−)</option>
-              <option value="income">Поступление (+)</option>
-            </select>
-            <div className="flex gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Название события
+              </label>
               <input
-                type="number"
+                type="text"
                 required
-                min={0}
-                step="any"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="Сумма"
-                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Напр. Отпуск"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Тип
+              </label>
               <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value)}
-                className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as FlowKind)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               >
-                {currencies.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
+                <option value="expense">Трата / цель (−)</option>
+                <option value="income">Поступление (+)</option>
               </select>
             </div>
-            <input
-              type="date"
-              required
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            <div className="flex items-center justify-between gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Сумма и валюта
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  step="any"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="0"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <select
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  {currencies.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Дата события
+              </label>
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="flex items-end justify-between gap-2">
               {!activeScenario.isBase && (
-                <label className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-300">
+                <label className="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-300">
                   <input
                     type="checkbox"
                     checked={branchOnly}
@@ -528,49 +562,69 @@ export const EventsTab: React.FC<EventsTabProps> = ({ activeScenario, sim }) => 
                     onSubmit={(e) => commitEditEvent(e, ev.id)}
                     className="grid grid-cols-1 gap-2.5 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-5 dark:bg-slate-950/60"
                   >
-                    <input
-                      type="text"
-                      required
-                      value={editEvName}
-                      onChange={(e) => setEditEvName(e.target.value)}
-                      className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <select
-                      value={editEvKind}
-                      onChange={(e) => setEditEvKind(e.target.value as FlowKind)}
-                      className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      <option value="expense">Трата / цель (−)</option>
-                      <option value="income">Поступление (+)</option>
-                    </select>
-                    <div className="flex gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Название события
+                      </label>
                       <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={editEvAmount}
-                        onChange={(e) => setEditEvAmount(e.target.value)}
-                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        type="text"
+                        required
+                        value={editEvName}
+                        onChange={(e) => setEditEvName(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Тип
+                      </label>
                       <select
-                        value={editEvCurrency}
-                        onChange={(e) => setEditEvCurrency(e.target.value)}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        value={editEvKind}
+                        onChange={(e) => setEditEvKind(e.target.value as FlowKind)}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                       >
-                        {currencies.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
+                        <option value="expense">Трата / цель (−)</option>
+                        <option value="income">Поступление (+)</option>
                       </select>
                     </div>
-                    <input
-                      type="date"
-                      value={editEvDate}
-                      onChange={(e) => setEditEvDate(e.target.value)}
-                      className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <div className="flex items-center justify-end gap-1.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Сумма и валюта
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={editEvAmount}
+                          onChange={(e) => setEditEvAmount(e.target.value)}
+                          className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <select
+                          value={editEvCurrency}
+                          onChange={(e) => setEditEvCurrency(e.target.value)}
+                          className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          {currencies.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Дата события
+                      </label>
+                      <input
+                        type="date"
+                        value={editEvDate}
+                        onChange={(e) => setEditEvDate(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="flex items-end justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => setEditingEventId(null)}

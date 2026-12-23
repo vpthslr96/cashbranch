@@ -4,6 +4,7 @@ import { useFinanceStore } from '../store/useFinanceStore';
 import { Account, AccountType, CurrencyCode } from '../types/finance';
 import { convertToBase } from '../engine/currency';
 import { formatMoney } from '../utils/format';
+import { InfoTip } from './InfoTip';
 
 const TYPE_LABELS: Record<AccountType, string> = {
   checking: 'Карта / расчётный',
@@ -134,63 +135,83 @@ export const AccountsTab: React.FC = () => {
           onSubmit={handleAdd}
           className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-6 dark:border-slate-800 dark:bg-slate-950/60"
         >
-          <input
-            type="text"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Название (напр. Карта Альфа)"
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 lg:col-span-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <select
-            value={type}
-            onChange={(e) => {
-              const t = e.target.value as AccountType;
-              setType(t);
-              setIsLiquid(t === 'checking' || t === 'cash' || t === 'savings');
-            }}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          >
-            {Object.entries(TYPE_LABELS).map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <div className="flex gap-2">
+          <div className="lg:col-span-2">
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Название счёта
+            </label>
             <input
-              type="number"
-              min={0}
-              step="any"
+              type="text"
               required
-              value={balance}
-              onChange={(e) => setBalance(e.target.value)}
-              placeholder={type === 'credit' ? 'Долг' : 'Остаток'}
-              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Напр. Карта Альфа"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Тип счёта
+            </label>
             <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              value={type}
+              onChange={(e) => {
+                const t = e.target.value as AccountType;
+                setType(t);
+                setIsLiquid(t === 'checking' || t === 'cash' || t === 'savings');
+              }}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             >
-              {currencies.map((c) => (
-                <option key={c} value={c}>
-                  {c}
+              {Object.entries(TYPE_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
                 </option>
               ))}
             </select>
           </div>
-          <input
-            type="number"
-            step="0.1"
-            value={annualRatePct}
-            onChange={(e) => setAnnualRatePct(e.target.value)}
-            placeholder="% годовых"
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <div className="flex items-center justify-between gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {type === 'credit' ? 'Текущий долг и валюта' : 'Текущий остаток и валюта'}
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                min={0}
+                step="any"
+                required
+                value={balance}
+                onChange={(e) => setBalance(e.target.value)}
+                placeholder="0"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <select
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              >
+                {currencies.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Процент (% годовых)
+            </label>
+            <input
+              type="number"
+              step="0.1"
+              value={annualRatePct}
+              onChange={(e) => setAnnualRatePct(e.target.value)}
+              placeholder="0"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+          <div className="flex items-end justify-between gap-2">
             {type !== 'credit' && (
-              <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <label className="mb-2 flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                 <input
                   type="checkbox"
                   checked={isLiquid}
@@ -198,6 +219,10 @@ export const AccountsTab: React.FC = () => {
                   className="accent-emerald-500"
                 />
                 Ликвидный
+                <InfoTip
+                  title="Ликвидный счёт"
+                  text="Ликвидные счета (карты, наличные, отзывные вклады) участвуют в расчёте Safe-to-Spend и подушки (Runway)."
+                />
               </label>
             )}
             <button
@@ -245,58 +270,78 @@ export const AccountsTab: React.FC = () => {
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <input
-                    type="text"
-                    required
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={editType}
-                      onChange={(e) => {
-                        const t = e.target.value as AccountType;
-                        setEditType(t);
-                        if (t === 'credit') setEditLiquid(false);
-                      }}
-                      className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                    >
-                      {Object.entries(TYPE_LABELS).map(([k, label]) => (
-                        <option key={k} value={k}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Название счёта
+                    </label>
                     <input
-                      type="number"
-                      step="0.1"
-                      value={editRate}
-                      onChange={(e) => setEditRate(e.target.value)}
-                      placeholder="% годовых"
-                      className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      type="text"
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                     />
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={editBalance}
-                      onChange={(e) => setEditBalance(e.target.value)}
-                      className="h-8 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                    />
-                    <select
-                      value={editCurrency}
-                      onChange={(e) => setEditCurrency(e.target.value)}
-                      className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                    >
-                      {currencies.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Тип счёта
+                      </label>
+                      <select
+                        value={editType}
+                        onChange={(e) => {
+                          const t = e.target.value as AccountType;
+                          setEditType(t);
+                          if (t === 'credit') setEditLiquid(false);
+                        }}
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        {Object.entries(TYPE_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Процент (% годовых)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={editRate}
+                        onChange={(e) => setEditRate(e.target.value)}
+                        placeholder="0"
+                        className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {editType === 'credit' ? 'Текущий долг и валюта' : 'Текущий остаток и валюта'}
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={editBalance}
+                        onChange={(e) => setEditBalance(e.target.value)}
+                        className="h-8 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs tabular-nums outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                      <select
+                        value={editCurrency}
+                        onChange={(e) => setEditCurrency(e.target.value)}
+                        className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-semibold outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        {currencies.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     {editType !== 'credit' ? (
@@ -308,6 +353,10 @@ export const AccountsTab: React.FC = () => {
                           className="accent-emerald-500"
                         />
                         Ликвидный
+                        <InfoTip
+                          title="Ликвидный счёт"
+                          text="Ликвидные счета (карты, наличные, отзывные вклады) участвуют в расчёте Safe-to-Spend и подушки (Runway)."
+                        />
                       </label>
                     ) : (
                       <span />

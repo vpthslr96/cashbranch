@@ -131,43 +131,65 @@ export const SnapshotsTab: React.FC<SnapshotsTabProps> = ({ baseScenario, todayI
           onSubmit={handleAddManual}
           className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800 dark:bg-slate-950/60"
         >
-          <input
-            type="date"
-            required
-            value={manualDate}
-            onChange={(e) => setManualDate(e.target.value)}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <input
-            type="number"
-            required
-            step="any"
-            value={manualLiquid}
-            onChange={(e) => setManualLiquid(e.target.value)}
-            placeholder={`Ликвидность (${data.baseCurrency})`}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <input
-            type="number"
-            step="any"
-            value={manualNetWorth}
-            onChange={(e) => setManualNetWorth(e.target.value)}
-            placeholder={`Чистый капитал (${data.baseCurrency})`}
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <input
-            type="text"
-            value={manualNote}
-            onChange={(e) => setManualNote(e.target.value)}
-            placeholder="Заметка"
-            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <button
-            type="submit"
-            className="h-9 rounded-lg bg-cyan-600 px-4 text-xs font-semibold text-white hover:bg-cyan-500"
-          >
-            Добавить снимок
-          </button>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Дата снимка
+            </label>
+            <input
+              type="date"
+              required
+              value={manualDate}
+              onChange={(e) => setManualDate(e.target.value)}
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Ликвидность ({data.baseCurrency})
+            </label>
+            <input
+              type="number"
+              required
+              step="any"
+              value={manualLiquid}
+              onChange={(e) => setManualLiquid(e.target.value)}
+              placeholder="0"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Чистый капитал ({data.baseCurrency})
+            </label>
+            <input
+              type="number"
+              step="any"
+              value={manualNetWorth}
+              onChange={(e) => setManualNetWorth(e.target.value)}
+              placeholder="0"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs tabular-nums outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Заметка (опц.)
+            </label>
+            <input
+              type="text"
+              value={manualNote}
+              onChange={(e) => setManualNote(e.target.value)}
+              placeholder="Напр. Прошлый месяц"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
+          <div className="flex items-end">
+            <button
+              type="submit"
+              className="h-9 w-full rounded-lg bg-cyan-600 px-4 text-xs font-semibold text-white hover:bg-cyan-500"
+            >
+              Добавить снимок
+            </button>
+          </div>
         </form>
       )}
 
