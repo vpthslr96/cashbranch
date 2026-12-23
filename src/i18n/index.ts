@@ -96,6 +96,7 @@ const RU = {
   // Loading
   loadingDb: 'Загружаем локальную базу CashBranch...',
   helpBtn: 'Справка',
+  wizardBtn: 'Настройка',
 } as const;
 
 export type TranslationKey = keyof typeof RU;
@@ -195,6 +196,7 @@ const EN: Record<TranslationKey, string> = {
   // Loading
   loadingDb: 'Loading local CashBranch database...',
   helpBtn: 'Help',
+  wizardBtn: 'Quick setup',
 };
 
 const TRANSLATIONS: Record<Locale, Record<TranslationKey, string>> = {

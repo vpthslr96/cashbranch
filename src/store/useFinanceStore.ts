@@ -8,6 +8,7 @@ import {
 import { fetchLiveFxRates, rebaseFxRates } from '../engine/currency';
 import { getTodayIso, parseIsoDate } from '../engine/dateUtils';
 import { calculateLoanSchedule, LoanParams } from '../engine/loanMath';
+import { buildDataFromQuickSetup, QuickSetupPayload } from '../engine/quickSetup';
 import { buildSnapshotFromState } from '../engine/snapshots';
 import {
   Account,
@@ -154,6 +155,7 @@ interface FinanceStore {
   importJson: (raw: string) => { ok: boolean; error?: string };
   loadDemoData: () => void;
   resetToEmpty: () => void;
+  applyQuickSetup: (payload: QuickSetupPayload) => void;
 }
 
 function commit(
@@ -860,4 +862,7 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
     void savePersisted(empty);
     setState({ data: empty });
   },
+
+  applyQuickSetup: (payload) =>
+    commit(setState, (d) => buildDataFromQuickSetup(payload, d, getTodayIso())),
 }));
