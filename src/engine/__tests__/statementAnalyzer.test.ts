@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createDemoData } from '../../data/demoData';
-import { analyzeStatement, normalizeMerchant } from '../statementAnalyzer';
+import { analyzeStatement, normalizeMerchant, stripBankBoilerplate } from '../statementAnalyzer';
 import {
   createSampleStatementCsv,
   detectCsvStructure,
   extractTransactionsFromCsv,
+  RawTransaction,
 } from '../statementParser';
 
 describe('statementAnalyzer', () => {
   it('normalizes merchant descriptions by stripping card masks and IDs', () => {
-    expect(normalizeMerchant('ЕВРООПТ МИНСК ****4812 12345678')).toBe('евроопт минск');
+    expect(normalizeMerchant('ЕВРООПТ МИНСК ****4812 12345678')).toBe('евроопт');
     expect(normalizeMerchant('SPOTIFY AB *SUBSCRIPTION')).toBe('spotify ab subscription');
   });
 
@@ -37,5 +38,30 @@ describe('statementAnalyzer', () => {
       analysis.livingBuffer.weeklyAverage,
     );
     expect(analysis.livingBuffer.topMerchants.length).toBeGreaterThan(0);
+    expect(analysis.categoryBreakdown.length).toBeGreaterThan(0);
+  });
+
+  it('strips generic bank boilerplate so distinct merchants do not collapse together', () => {
+    expect(stripBankBoilerplate('Оплата товаров и услуг EVROOPT MINSK')).toBe('EVROOPT');
+    expect(normalizeMerchant('Оплата товаров и услуг EVROOPT MINSK')).toBe('evroopt');
+    expect(normalizeMerchant('Оплата товаров и услуг SPOTIFY')).toBe('spotify');
+  });
+
+  it('keeps variable supermarket trips in livingBuffer while detecting fixed recurring bills', () => {
+    const txs: RawTransaction[] = [
+      { id: '1', date: '2026-10-05', description: 'Оплата товаров и услуг ЕВРООПТ', amount: -18, currency: 'BYN' },
+      { id: '2', date: '2026-10-14', description: 'Оплата товаров и услуг ЕВРООПТ', amount: -145, currency: 'BYN' },
+      { id: '3', date: '2026-11-05', description: 'Оплата товаров и услуг ЕВРООПТ', amount: -62, currency: 'BYN' },
+      { id: '4', date: '2026-10-12', description: 'Оплата товаров и услуг SPOTIFY', amount: -22.5, currency: 'BYN' },
+      { id: '5', date: '2026-11-12', description: 'Оплата товаров и услуг SPOTIFY', amount: -22.5, currency: 'BYN' },
+    ];
+    const demo = createDemoData('2026-12-21');
+    const res = analyzeStatement(txs, [], demo.baseCurrency, demo.fxRates);
+
+    const recurringNames = res.recurringCandidates.map((c) => c.name.toLowerCase());
+    expect(recurringNames).toContain('spotify');
+    expect(recurringNames.some((n) => n.includes('евроопт'))).toBe(false);
+    expect(res.livingBuffer.transactionCount).toBe(3);
+    expect(res.categoryBreakdown.reduce((s, c) => s + c.total, 0)).toBe(270);
   });
 });

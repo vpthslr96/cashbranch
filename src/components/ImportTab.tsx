@@ -4,26 +4,34 @@ import {
   FileSpreadsheet,
   FileText,
   Landmark,
+  PieChart,
+  Plus,
   Repeat,
+  Search,
   ShieldCheck,
   Sparkles,
   Upload,
   Wallet,
 } from 'lucide-react';
 import { getTodayIso } from '../engine/dateUtils';
-import { analyzeStatement, RecurringCandidate } from '../engine/statementAnalyzer';
+import {
+  analyzeStatement,
+  guessCategory,
+  normalizeMerchant,
+  RecurringCandidate,
+} from '../engine/statementAnalyzer';
 import {
   createSampleStatementCsv,
   CsvColumnMapping,
   decodeFileBuffer,
   detectCsvStructure,
   extractTransactionsFromCsv,
-  extractTransactionsFromPdfLines,
+  extractTransactionsFromPdfRows,
   ParsedCsvPreview,
   RawTransaction,
 } from '../engine/statementParser';
 import { useFinanceStore } from '../store/useFinanceStore';
-import { RecurrenceFrequency, Scenario } from '../types/finance';
+import { FlowCategory, RecurrenceFrequency, Scenario } from '../types/finance';
 import { formatFullRuDate, formatMoney } from '../utils/format';
 
 interface ImportTabProps {
@@ -39,6 +47,17 @@ const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
   yearly: 'Раз в год',
 };
 
+const CATEGORY_LABELS: Record<FlowCategory, string> = {
+  salary: 'Зарплата',
+  freelance: 'Фриланс',
+  housing: 'Жильё и ЖКУ',
+  living: 'Еда и жизнь',
+  debt: 'Кредиты / долги',
+  subscription: 'Подписки',
+  savings_transfer: 'Переводы',
+  other: 'Другое',
+};
+
 export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const { data, addFlow, updateFlow, calibrateAccountBalance } = useFinanceStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -48,6 +67,12 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const [csvPreview, setCsvPreview] = useState<ParsedCsvPreview | null>(null);
   const [mapping, setMapping] = useState<CsvColumnMapping | null>(null);
   const [pdfTransactions, setPdfTransactions] = useState<RawTransaction[] | null>(null);
+  const [pdfMeta, setPdfMeta] = useState<{
+    detectedColumns: string[];
+    rawSampleLines: string[];
+  } | null>(null);
+  const [txSearch, setTxSearch] = useState('');
+  const [txFilter, setTxFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -101,10 +126,10 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
 
       if (isPdf) {
-        const { readPdfTextLines } = await import('../engine/pdfReader');
-        const lines = await readPdfTextLines(buffer);
-        const txs = extractTransactionsFromPdfLines(lines, data.baseCurrency);
-        if (txs.length === 0) {
+        const { readPdfRows } = await import('../engine/pdfReader');
+        const rows = await readPdfRows(buffer);
+        const parsed = extractTransactionsFromPdfRows(rows, data.baseCurrency);
+        if (parsed.transactions.length === 0) {
           setError(
             'Не удалось найти операции в PDF. Попробуйте выгрузить выписку в CSV/TSV из интернет-банка.',
           );
@@ -112,8 +137,17 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         setSourceKind('pdf');
         setCsvPreview(null);
         setMapping(null);
-        setPdfTransactions(txs);
-        const res = analyzeStatement(txs, data.recurringFlows, data.baseCurrency, data.fxRates);
+        setPdfTransactions(parsed.transactions);
+        setPdfMeta({
+          detectedColumns: parsed.detectedColumns,
+          rawSampleLines: parsed.rawSampleLines,
+        });
+        const res = analyzeStatement(
+          parsed.transactions,
+          data.recurringFlows,
+          data.baseCurrency,
+          data.fxRates,
+        );
         syncDefaultSelection(res.recurringCandidates);
       } else {
         const { text, encoding } = decodeFileBuffer(buffer);
@@ -122,6 +156,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         setCsvPreview(preview);
         setMapping(preview.mapping);
         setPdfTransactions(null);
+        setPdfMeta(null);
         const txs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
         const res = analyzeStatement(txs, data.recurringFlows, data.baseCurrency, data.fxRates);
         syncDefaultSelection(res.recurringCandidates);
@@ -208,6 +243,51 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       });
       showToast(`Создан еженедельный буфер: ${formatMoney(weekly, data.baseCurrency)}/нед`);
     }
+  };
+
+  const filteredTransactions = useMemo(() => {
+    const q = txSearch.trim().toLowerCase();
+    return analysis.transactions.filter((tx) => {
+      if (txFilter === 'income' && tx.amount <= 0) return false;
+      if (txFilter === 'expense' && tx.amount >= 0) return false;
+      if (!q) return true;
+      return (
+        tx.description.toLowerCase().includes(q) ||
+        (tx.merchantRaw?.toLowerCase().includes(q) ?? false) ||
+        tx.date.includes(q)
+      );
+    });
+  }, [analysis.transactions, txSearch, txFilter]);
+
+  const handlePromoteTxToFlow = (tx: RawTransaction) => {
+    const labelSource = tx.merchantRaw || tx.description;
+    const cleanName = normalizeMerchant(labelSource);
+    const title = cleanName
+      .split(' ')
+      .slice(0, 5)
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+      .join(' ');
+    const kind = tx.amount >= 0 ? 'income' : 'expense';
+    const { category, essential } = guessCategory(title, kind);
+    const day = Number(tx.date.slice(8, 10)) || 15;
+
+    addFlow(
+      {
+        name: title || tx.description,
+        kind,
+        category,
+        amount: Math.round(Math.abs(tx.amount) * 100) / 100,
+        currency: tx.currency,
+        frequency: 'monthly',
+        dayOfMonth: day,
+        startDate: getTodayIso(),
+        annualGrowthPct: 0,
+        essential,
+        enabled: true,
+      },
+      !activeScenario.isBase,
+    );
+    showToast(`Добавлен ежемесячный поток «${title}»`);
   };
 
   const handleCalibrateAccount = () => {
@@ -713,6 +793,179 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
           </div>
         </>
+      )}
+
+      {/* Category Breakdown + Full Operations Table */}
+      {transactions.length > 0 && (
+        <div className="space-y-4">
+          {analysis.categoryBreakdown.length > 0 && (
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
+              <div className="flex items-center gap-2">
+                <PieChart className="h-4 w-4 text-emerald-500" />
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Структура расходов по категориям
+                </h4>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {analysis.categoryBreakdown.map((item) => (
+                  <div
+                    key={item.category}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        {CATEGORY_LABELS[item.category]}
+                      </span>
+                      <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+                        {item.sharePct}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-emerald-500"
+                        style={{ width: `${Math.min(100, item.sharePct)}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                      <span>{item.count} опер.</span>
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        {formatMoney(item.total, data.baseCurrency)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Full Parsed Operations Table */}
+          <details
+            open={sourceKind === 'pdf'}
+            className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70"
+          >
+            <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+              <span>Распознанные операции ({analysis.transactions.length})</span>
+              <span className="text-[11px] font-normal text-slate-500">
+                Можно вручную добавить любую операцию в регулярные потоки
+              </span>
+            </summary>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={txSearch}
+                  onChange={(e) => setTxSearch(e.target.value)}
+                  placeholder="Поиск по названию или дате..."
+                  className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              <div className="flex items-center rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                {(['all', 'expense', 'income'] as const).map((fk) => (
+                  <button
+                    key={fk}
+                    type="button"
+                    onClick={() => setTxFilter(fk)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      txFilter === fk
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {fk === 'all' ? 'Все' : fk === 'expense' ? 'Расходы' : 'Доходы'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-3 max-h-96 overflow-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-[11px] text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Дата</th>
+                    <th className="px-3 py-2 font-medium">Описание / Мерчант</th>
+                    <th className="px-3 py-2 font-medium">Категория</th>
+                    <th className="px-3 py-2 text-right font-medium">Сумма</th>
+                    <th className="px-3 py-2 text-right font-medium">Остаток</th>
+                    <th className="px-3 py-2 text-right font-medium" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {filteredTransactions.map((tx) => {
+                    const labelSrc = tx.merchantRaw || tx.description;
+                    const kind = tx.amount >= 0 ? 'income' : 'expense';
+                    const { category } = guessCategory(normalizeMerchant(labelSrc), kind);
+                    return (
+                      <tr key={tx.id}>
+                        <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-slate-300">
+                          {tx.date}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="font-medium text-slate-900 dark:text-white">
+                            {labelSrc}
+                          </div>
+                          {tx.merchantRaw && tx.description !== tx.merchantRaw && (
+                            <div className="text-[10px] text-slate-400">{tx.description}</div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {CATEGORY_LABELS[category]}
+                          </span>
+                        </td>
+                        <td
+                          className={`whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums ${
+                            tx.amount >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {formatMoney(tx.amount, tx.currency, { signed: true })}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500">
+                          {tx.balanceAfter !== undefined
+                            ? formatMoney(tx.balanceAfter, tx.currency)
+                            : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handlePromoteTxToFlow(tx)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:border-emerald-500 hover:text-emerald-600 dark:border-slate-700 dark:text-slate-300 dark:hover:text-emerald-400"
+                          >
+                            <Plus className="h-3 w-3" />В регулярные
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          {sourceKind === 'pdf' && pdfMeta && (
+            <details className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
+              <summary className="cursor-pointer text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Диагностика PDF (найденные колонки и первые 15 строк)
+              </summary>
+              <div className="mt-3 space-y-2 text-[11px]">
+                <div>
+                  <span className="font-semibold text-slate-500">Колонки таблицы: </span>
+                  <span className="text-slate-700 dark:text-slate-300">
+                    {pdfMeta.detectedColumns.length > 0
+                      ? pdfMeta.detectedColumns.join(' | ')
+                      : 'Автоматический построчный разбор (шапка таблицы не распознана)'}
+                  </span>
+                </div>
+                <pre className="max-h-48 overflow-auto rounded-lg bg-slate-50 p-2.5 text-[10px] text-slate-600 dark:bg-slate-950 dark:text-slate-400">
+                  {pdfMeta.rawSampleLines.join('\n')}
+                </pre>
+              </div>
+            </details>
+          )}
+        </div>
       )}
     </div>
   );

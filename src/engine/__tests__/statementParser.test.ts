@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { PdfRow } from '../pdfReader';
 import {
   decodeFileBuffer,
   detectCsvStructure,
   extractTransactionsFromCsv,
   extractTransactionsFromPdfLines,
+  extractTransactionsFromPdfRows,
   parseFlexibleAmount,
   parseFlexibleDate,
 } from '../statementParser';
@@ -71,5 +73,64 @@ describe('statementParser', () => {
     expect(txs[0].balanceAfter).toBe(3100);
     expect(txs[1].amount).toBe(4600);
     expect(txs[1].balanceAfter).toBe(7700);
+  });
+
+  it('stitches multi-line wrapped PDF rows and uses column X coordinates for debit/credit', () => {
+    const rows: PdfRow[] = [
+      {
+        page: 1,
+        y: 700,
+        text: 'Дата  Описание / Место  Расход  Приход  Остаток',
+        items: [
+          { str: 'Дата', x: 30, y: 700, width: 30 },
+          { str: 'Описание / Место', x: 110, y: 700, width: 120 },
+          { str: 'Расход', x: 330, y: 700, width: 45 },
+          { str: 'Приход', x: 400, y: 700, width: 45 },
+          { str: 'Остаток', x: 480, y: 700, width: 50 },
+        ],
+      },
+      {
+        page: 1,
+        y: 675,
+        text: '05.11.2026  Оплата товаров и услуг  125.40  2874.60',
+        items: [
+          { str: '05.11.2026', x: 30, y: 675, width: 60 },
+          { str: 'Оплата товаров и услуг', x: 110, y: 675, width: 130 },
+          { str: '125.40', x: 332, y: 675, width: 40 },
+          { str: '2874.60', x: 482, y: 675, width: 45 },
+        ],
+      },
+      {
+        page: 1,
+        y: 662,
+        text: 'EVROOPT MINSK ****4812',
+        items: [{ str: 'EVROOPT MINSK ****4812', x: 110, y: 662, width: 140 }],
+      },
+      {
+        page: 1,
+        y: 638,
+        text: '10.11.2026  Зачисление  2200.00  5074.60',
+        items: [
+          { str: '10.11.2026', x: 30, y: 638, width: 60 },
+          { str: 'Зачисление', x: 110, y: 638, width: 70 },
+          { str: '2200.00', x: 402, y: 638, width: 45 },
+          { str: '5074.60', x: 482, y: 638, width: 45 },
+        ],
+      },
+      {
+        page: 1,
+        y: 625,
+        text: 'Аванс ООО ТЕХСОФТ',
+        items: [{ str: 'Аванс ООО ТЕХСОФТ', x: 110, y: 625, width: 120 }],
+      },
+    ];
+
+    const parsed = extractTransactionsFromPdfRows(rows, 'BYN');
+    expect(parsed.transactions.length).toBe(2);
+    expect(parsed.transactions[0].amount).toBe(-125.4);
+    expect(parsed.transactions[0].balanceAfter).toBe(2874.6);
+    expect(parsed.transactions[0].description).toContain('EVROOPT MINSK');
+    expect(parsed.transactions[1].amount).toBe(2200);
+    expect(parsed.transactions[1].description).toContain('Аванс ООО ТЕХСОФТ');
   });
 });

@@ -36,6 +36,13 @@ export interface LivingBufferEstimate {
   topMerchants: { name: string; total: number; count: number }[];
 }
 
+export interface CategoryBreakdownItem {
+  category: FlowCategory;
+  total: number;
+  count: number;
+  sharePct: number;
+}
+
 export interface StatementAnalysis {
   transactions: RawTransaction[];
   dateFrom: string | null;
@@ -50,17 +57,56 @@ export interface StatementAnalysis {
   } | null;
   recurringCandidates: RecurringCandidate[];
   livingBuffer: LivingBufferEstimate;
+  categoryBreakdown: CategoryBreakdownItem[];
+}
+
+const BOILERPLATE_PATTERNS: RegExp[] = [
+  /(?<![\p{L}\p{N}])оплата\s+товаров\s+и\s+услуг(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])оплата\s+товаров\/услуг(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])безналичная\s+оплата(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])оплата\s+по\s+карте(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])операция\s+по\s+карте(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])списание\s+со\s+сч[её]та(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])списание\s+по\s+карте(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])покупка\s+в\s+торгово-сервисной\s+сети(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])расч[её]т\s+в\s+тсп(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])оплата\s+в\s+сети\s+интернет(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])плат[её]ж\s+в\s+системе\s+ерип(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])система\s+расч[её]т(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])зачисление\s+на\s+сч[её]т(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])безналичное\s+зачисление(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])место\s+проведения(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])назначение\s+платежа(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])контрагент(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])получатель(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])тип\s+операции(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])категория(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])(card\s+payment|retail\s+purchase|pos\s+purchase|purchase)(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])mcc\s*\d{4}(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])(minsk|blr|belarus|минск|беларусь)(?![\p{L}\p{N}])/giu,
+];
+
+export function stripBankBoilerplate(raw: string): string {
+  let current = raw;
+  for (const pat of BOILERPLATE_PATTERNS) {
+    const candidate = current.replace(pat, ' ').replace(/\s+/g, ' ').trim();
+    if ((candidate.match(/\p{L}/gu)?.length ?? 0) >= 2) {
+      current = candidate;
+    }
+  }
+  return current;
 }
 
 export function normalizeMerchant(raw: string): string {
-  let s = raw.toLowerCase();
+  let s = stripBankBoilerplate(raw).toLowerCase();
   // Strip card masks like ****1234, xx1234, *1234
   s = s.replace(/(\*{2,}|xx+|#)\s*\d{4}\b/gi, ' ');
   s = s.replace(/\*\d{4}\b/g, ' ');
   // Strip long auth/transaction IDs (6+ digits)
   s = s.replace(/\b\d{6,}\b/g, ' ');
-  // Strip dates
+  // Strip dates & times
   s = s.replace(/\b\d{2}[.\-/]\d{2}[.\-/]\d{2,4}\b/g, ' ');
+  s = s.replace(/\b\d{2}:\d{2}(?::\d{2})?\b/g, ' ');
   // Strip currency codes
   s = s.replace(/\b(byn|usd|eur|rub|rur|usdt|br)\b/gi, ' ');
   // Strip punctuation
@@ -70,7 +116,7 @@ export function normalizeMerchant(raw: string): string {
 
 function toDisplayTitle(raw: string): string {
   const norm = normalizeMerchant(raw);
-  const words = norm.split(' ').slice(0, 4);
+  const words = norm.split(' ').slice(0, 6);
   return words
     .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
     .join(' ');
@@ -98,18 +144,25 @@ export function guessCategory(
     return { category: 'other', essential: true };
   }
 
-  if (/(аренд|rent|жкх|коммунал|ерип|электро|вода|интернет|белтелеком|мтс|а1|связь|жиль)/i.test(low)) {
+  if (/(аренд|rent|жкх|коммунал|ерип|электро|водоканал|мингаз|вода|интернет|белтелеком|мтс|а1|life|связь|жиль|квартплат)/i.test(low)) {
     return { category: 'housing', essential: true };
   }
-  if (/(кредит|рассроч|ипотек|loan|mortgage|долг)/i.test(low)) {
+  if (/(кредит|рассроч|халва|черепаха|ипотек|овердрафт|loan|mortgage|долг)/i.test(low)) {
     return { category: 'debt', essential: true };
   }
   if (
-    /(netflix|spotify|youtube|yandex|яндекс плюс|apple|icloud|chatgpt|openai|cursor|claude|подписк|subscription|patreon|twitch|telegram)/i.test(
+    /(netflix|spotify|youtube|yandex|яндекс плюс|кинопоиск|ivi|okko|apple|icloud|google|chatgpt|openai|cursor|claude|подписк|subscription|patreon|twitch|telegram)/i.test(
       low,
     )
   ) {
     return { category: 'subscription', essential: false };
+  }
+  if (
+    /(евроопт|evroopt|гиппо|корона|соседи|санта|грин|green|виталюр|алми|пятёрочк|магнит|вкусвилл|ozon|wildberries|wb|21vek|emall|такси|uber|bolt|кофейн|кафе|ресторан|kfc|burger|mak|додо|аптек)/i.test(
+      low,
+    )
+  ) {
+    return { category: 'living', essential: true };
   }
   return { category: 'living', essential: true };
 }
@@ -162,6 +215,7 @@ export function analyzeStatement(
         transactionCount: 0,
         topMerchants: [],
       },
+      categoryBreakdown: [],
     };
   }
 
@@ -224,7 +278,8 @@ export function analyzeStatement(
   // Group by normalized merchant + kind
   const groups = new Map<string, { key: string; kind: FlowKind; txs: RawTransaction[] }>();
   for (const tx of nonTransferTxs) {
-    const key = normalizeMerchant(tx.description);
+    const labelSource = tx.merchantRaw || tx.description;
+    const key = normalizeMerchant(labelSource);
     const kind: FlowKind = tx.amount > 0 ? 'income' : 'expense';
     const gKey = `${kind}::${key}`;
     const existing = groups.get(gKey);
@@ -274,8 +329,14 @@ export function analyzeStatement(
 
     if (!frequency) continue;
 
-    const displayName = toDisplayTitle(group.txs[0].description);
+    const displayName = toDisplayTitle(group.txs[0].merchantRaw || group.txs[0].description);
     const { category, essential } = guessCategory(displayName, group.kind);
+
+    // Variable everyday stores (e.g. supermarkets with 18 Br, 145 Br, 62 Br) belong in livingBuffer, not fixed recurring flows
+    if (group.kind === 'expense' && category === 'living' && maxDev > 0.35) {
+      continue;
+    }
+
     const currency = group.txs[0].currency;
 
     const daysOfMonth = group.txs.map((t) => parseIsoDate(t.date).day);
@@ -333,19 +394,39 @@ export function analyzeStatement(
   for (const tx of everydayExpenses) {
     const baseAmt = convertToBase(Math.abs(tx.amount), tx.currency, baseCurrency, fxRates);
     totalEverydayExpense += baseAmt;
-    const key = normalizeMerchant(tx.description);
+    const labelSource = tx.merchantRaw || tx.description;
+    const key = normalizeMerchant(labelSource);
     const existing = merchantTotals.get(key);
     if (existing) {
       existing.total += baseAmt;
       existing.count += 1;
     } else {
       merchantTotals.set(key, {
-        name: toDisplayTitle(tx.description),
+        name: toDisplayTitle(labelSource),
         total: baseAmt,
         count: 1,
       });
     }
   }
+
+  // Category breakdown across all non-transfer expenses
+  const categoryMap = new Map<FlowCategory, { total: number; count: number }>();
+  for (const tx of nonTransferTxs) {
+    if (tx.amount >= 0) continue;
+    const baseAmt = convertToBase(Math.abs(tx.amount), tx.currency, baseCurrency, fxRates);
+    const labelSource = tx.merchantRaw || tx.description;
+    const { category } = guessCategory(normalizeMerchant(labelSource), 'expense');
+    const prev = categoryMap.get(category) ?? { total: 0, count: 0 };
+    categoryMap.set(category, { total: prev.total + baseAmt, count: prev.count + 1 });
+  }
+  const categoryBreakdown: CategoryBreakdownItem[] = Array.from(categoryMap.entries())
+    .map(([category, val]) => ({
+      category,
+      total: Math.round(val.total),
+      count: val.count,
+      sharePct: totalExpense > 0 ? Math.round((val.total / totalExpense) * 100) : 0,
+    }))
+    .sort((a, b) => b.total - a.total);
 
   const periodDays = Math.max(7, diffDays(dateFrom, dateTo) + 1);
   const weeklyAverage = (totalEverydayExpense / periodDays) * 7;
@@ -373,5 +454,6 @@ export function analyzeStatement(
       transactionCount: everydayExpenses.length,
       topMerchants,
     },
+    categoryBreakdown,
   };
 }

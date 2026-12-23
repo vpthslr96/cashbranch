@@ -1,15 +1,24 @@
 import { CurrencyCode } from '../types/finance';
 import { addDays, addMonths, daysInMonth, formatIsoDate } from './dateUtils';
+import type { PdfRow, PdfTextItem } from './pdfReader';
 
 export interface RawTransaction {
   id: string;
   date: string; // YYYY-MM-DD
   description: string;
+  merchantRaw?: string;
+  operationType?: string;
   /** > 0 for income, < 0 for expense */
   amount: number;
   currency: CurrencyCode;
   balanceAfter?: number;
   rawRow?: string[];
+}
+
+export interface PdfParseResult {
+  transactions: RawTransaction[];
+  detectedColumns: string[];
+  rawSampleLines: string[];
 }
 
 export interface CsvColumnMapping {
@@ -394,35 +403,306 @@ export function extractTransactionsFromCsv(
   return result;
 }
 
-const EXPENSE_HINT_RE = /(списан|оплата|покупка|комисс|платеж|платёж|выдача|снятие)/i;
-const INCOME_HINT_RE = /(зачисл|пополн|зарплат|аванс|возврат|кэшбэк|cashback|процент)/i;
-const PDF_PREAMBLE_RE = /^(выписка за период|период выписки|входящий остаток|исходящий остаток|итого по)/i;
+const EXPENSE_HINT_RE = /(списан|оплата|покупка|комисс|платеж|платёж|выдача|снятие|расход|дебет)/i;
+const INCOME_HINT_RE = /(зачисл|пополн|зарплат|аванс|возврат|кэшбэк|cashback|процент|приход|кредит)/i;
+const PDF_PREAMBLE_RE =
+  /^(выписка за период|выписка по сч[её]ту|период выписки|входящий остаток|исходящий остаток|итого за период|итого по|всего по дебету|всего по кредиту|обороты за период|страница\s+\d+|стр\.\s*\d+)/i;
+
+const PDF_DATE_RE = /(\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2})/;
+const PDF_TIME_RE = /\b\d{2}:\d{2}(?::\d{2})?\b/g;
+const PDF_AMOUNT_RE =
+  /[+\-\u2212]?\d[\d\s\u00a0\u202f]*(?:[.,]\d{2})(?![.\-/]\d)(?:\s?(?:BYN|USD|EUR|RUB|USDT|Br|[$€₽]))?/g;
+
+const PDF_HEADER_KEYWORDS = [
+  'дата',
+  'date',
+  'операц',
+  'описание',
+  'назначение',
+  'контрагент',
+  'получатель',
+  'место',
+  'торгов',
+  'категор',
+  'детали',
+  'дебет',
+  'расход',
+  'списание',
+  'кредит',
+  'приход',
+  'зачисление',
+  'сумма',
+  'валюта',
+  'остаток',
+  'баланс',
+];
+
+interface PdfColumnCenters {
+  debitX?: number;
+  creditX?: number;
+  amountX?: number;
+  balanceX?: number;
+  detailsX?: number;
+  typeX?: number;
+  detectedLabels: string[];
+}
+
+function detectPdfColumns(rows: PdfRow[]): {
+  columns: PdfColumnCenters;
+  headerTexts: Set<string>;
+} {
+  const headerTexts = new Set<string>();
+  const columns: PdfColumnCenters = { detectedLabels: [] };
+
+  for (const row of rows.slice(0, 35)) {
+    const low = row.text.toLowerCase();
+    const hits = PDF_HEADER_KEYWORDS.filter((kw) => low.includes(kw));
+    if (hits.length < 2) continue;
+
+    headerTexts.add(low);
+    if (columns.detectedLabels.length === 0) {
+      for (const item of row.items) {
+        const s = item.str.trim();
+        const sLow = s.toLowerCase();
+        const centerX = item.x + item.width / 2;
+
+        if (/(дебет|расход|списание)/i.test(sLow) && columns.debitX === undefined) {
+          columns.debitX = centerX;
+        } else if (/(кредит|приход|зачисл)/i.test(sLow) && columns.creditX === undefined) {
+          columns.creditX = centerX;
+        } else if (/(остаток|баланс|исходящ)/i.test(sLow) && columns.balanceX === undefined) {
+          columns.balanceX = centerX;
+        } else if (/(сумма|amount)/i.test(sLow) && columns.amountX === undefined) {
+          columns.amountX = centerX;
+        } else if (
+          /(назначен|контрагент|получатель|место|торгов|детали|описание|мерчант)/i.test(sLow) &&
+          columns.detailsX === undefined
+        ) {
+          columns.detailsX = centerX;
+        } else if (/(тип\s+операц|вид\s+операц|операция)/i.test(sLow) && columns.typeX === undefined) {
+          columns.typeX = centerX;
+        }
+        if (s) columns.detectedLabels.push(s);
+      }
+    }
+  }
+
+  return { columns, headerTexts };
+}
+
+function isPdfNoiseRow(text: string, headerTexts: Set<string>): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (PDF_PREAMBLE_RE.test(trimmed)) return true;
+  if (headerTexts.has(trimmed.toLowerCase())) return true;
+  return false;
+}
+
+function closestColumn(
+  xCenter: number,
+  candidates: { key: 'debit' | 'credit' | 'amount' | 'balance'; x: number }[],
+): 'debit' | 'credit' | 'amount' | 'balance' | null {
+  if (candidates.length === 0) return null;
+  let best = candidates[0];
+  let bestDist = Math.abs(xCenter - best.x);
+  for (let i = 1; i < candidates.length; i++) {
+    const dist = Math.abs(xCenter - candidates[i].x);
+    if (dist < bestDist) {
+      best = candidates[i];
+      bestDist = dist;
+    }
+  }
+  return best.key;
+}
+
+export function extractTransactionsFromPdfRows(
+  rows: PdfRow[],
+  fallbackCurrency: CurrencyCode,
+): PdfParseResult {
+  const { columns, headerTexts } = detectPdfColumns(rows);
+  const blocks: { date: string; rows: PdfRow[] }[] = [];
+
+  for (const row of rows) {
+    if (isPdfNoiseRow(row.text, headerTexts)) continue;
+
+    const dateMatch = row.text.match(PDF_DATE_RE);
+    const parsedDate = dateMatch ? parseFlexibleDate(dateMatch[1]) : null;
+
+    if (parsedDate) {
+      blocks.push({ date: parsedDate, rows: [row] });
+    } else if (blocks.length > 0) {
+      const currentBlock = blocks[blocks.length - 1];
+      const prevRow = currentBlock.rows[currentBlock.rows.length - 1];
+      if (prevRow.page === row.page && prevRow.y - row.y <= 34) {
+        currentBlock.rows.push(row);
+      }
+    }
+  }
+
+  const colCandidates: { key: 'debit' | 'credit' | 'amount' | 'balance'; x: number }[] = [];
+  if (columns.debitX !== undefined) colCandidates.push({ key: 'debit', x: columns.debitX });
+  if (columns.creditX !== undefined) colCandidates.push({ key: 'credit', x: columns.creditX });
+  if (columns.amountX !== undefined) colCandidates.push({ key: 'amount', x: columns.amountX });
+  if (columns.balanceX !== undefined) colCandidates.push({ key: 'balance', x: columns.balanceX });
+
+  const transactions: RawTransaction[] = [];
+
+  blocks.forEach((block, idx) => {
+    const fullText = block.rows.map((r) => r.text).join(' ');
+    const allItems: PdfTextItem[] = block.rows.flatMap((r) => r.items);
+
+    const amountItems: { item: PdfTextItem; val: number; raw: string }[] = [];
+    for (const item of allItems) {
+      const stripped = item.str
+        .replace(/\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g, ' ')
+        .replace(PDF_TIME_RE, ' ');
+      const matches = Array.from(stripped.matchAll(PDF_AMOUNT_RE));
+      for (const m of matches) {
+        const val = parseFlexibleAmount(m[0]);
+        if (val !== null && val !== 0) {
+          amountItems.push({ item, val, raw: m[0] });
+        }
+      }
+    }
+
+    if (amountItems.length === 0) return;
+
+    let amount: number | null = null;
+    let balanceAfter: number | undefined = undefined;
+    const consumedAmountRaws = new Set<string>();
+
+    if (columns.debitX !== undefined || columns.creditX !== undefined) {
+      for (const entry of amountItems) {
+        const centerX = entry.item.x + entry.item.width / 2;
+        const col = closestColumn(centerX, colCandidates);
+        if (col === 'debit' && amount === null) {
+          amount = -Math.abs(entry.val);
+          consumedAmountRaws.add(entry.raw);
+        } else if (col === 'credit' && amount === null) {
+          amount = Math.abs(entry.val);
+          consumedAmountRaws.add(entry.raw);
+        } else if (col === 'balance') {
+          balanceAfter = entry.val;
+          consumedAmountRaws.add(entry.raw);
+        } else if (col === 'amount' && amount === null) {
+          amount = entry.val;
+          consumedAmountRaws.add(entry.raw);
+        }
+      }
+    }
+
+    if (amount === null) {
+      const first = amountItems[0];
+      amount = first.val;
+      consumedAmountRaws.add(first.raw);
+
+      const hasExplicitSign = /^[+\-\u2212]/.test(first.raw.trim());
+      if (!hasExplicitSign) {
+        if (INCOME_HINT_RE.test(fullText)) {
+          amount = Math.abs(amount);
+        } else if (EXPENSE_HINT_RE.test(fullText)) {
+          amount = -Math.abs(amount);
+        } else {
+          amount = -Math.abs(amount);
+        }
+      }
+
+      if (amountItems.length >= 2) {
+        const last = amountItems[amountItems.length - 1];
+        if (Math.abs(Math.abs(last.val) - Math.abs(first.val)) > 0.01) {
+          balanceAfter = last.val;
+          consumedAmountRaws.add(last.raw);
+        }
+      }
+    }
+
+    const curMatch = fullText.match(/\b(BYN|USD|EUR|RUB|USDT)\b/i);
+    const currency = normalizeCurrencyCode(curMatch?.[1], fallbackCurrency);
+
+    const textParts: string[] = [];
+    const merchantParts: string[] = [];
+    const typeParts: string[] = [];
+
+    for (const row of block.rows) {
+      for (const item of row.items) {
+        const cleanedItem = item.str
+          .replace(/\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g, ' ')
+          .replace(PDF_TIME_RE, ' ')
+          .replace(PDF_AMOUNT_RE, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        if (!cleanedItem || /^(BYN|USD|EUR|RUB|USDT|Br)$/i.test(cleanedItem)) continue;
+
+        textParts.push(cleanedItem);
+        const centerX = item.x + item.width / 2;
+        if (
+          columns.detailsX !== undefined &&
+          (columns.typeX === undefined ||
+            Math.abs(centerX - columns.detailsX) <= Math.abs(centerX - columns.typeX))
+        ) {
+          merchantParts.push(cleanedItem);
+        } else if (columns.typeX !== undefined) {
+          typeParts.push(cleanedItem);
+        }
+      }
+    }
+
+    const description = textParts.join(' ').replace(/\s+/g, ' ').trim() || 'Операция из PDF';
+    const merchantRaw =
+      merchantParts.length > 0 ? merchantParts.join(' ').replace(/\s+/g, ' ').trim() : undefined;
+    const operationType =
+      typeParts.length > 0 ? typeParts.join(' ').replace(/\s+/g, ' ').trim() : undefined;
+
+    transactions.push({
+      id: `tx-pdf-${idx}`,
+      date: block.date,
+      description,
+      merchantRaw,
+      operationType,
+      amount,
+      currency,
+      balanceAfter,
+    });
+  });
+
+  return {
+    transactions,
+    detectedColumns: columns.detectedLabels,
+    rawSampleLines: rows.slice(0, 15).map((r) => r.text),
+  };
+}
 
 export function extractTransactionsFromPdfLines(
   lines: string[],
   fallbackCurrency: CurrencyCode,
 ): RawTransaction[] {
+  // Stitch non-date continuation lines onto preceding dated transaction lines
+  const stitched: string[] = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || PDF_PREAMBLE_RE.test(trimmed)) continue;
+
+    if (PDF_DATE_RE.test(trimmed)) {
+      stitched.push(trimmed);
+    } else if (stitched.length > 0) {
+      stitched[stitched.length - 1] = `${stitched[stitched.length - 1]} ${trimmed}`;
+    }
+  }
+
   const result: RawTransaction[] = [];
-  const dateRegex = /(\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2})/;
-  const amountRegex =
-    /[+\-\u2212]?\d[\d\s\u00a0\u202f]*(?:[.,]\d{2})(?![.\-/]\d)(?:\s?(?:BYN|USD|EUR|RUB|USDT|Br|[$€₽]))?/g;
 
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-    if (!trimmed || PDF_PREAMBLE_RE.test(trimmed)) return;
-
-    const dateMatch = trimmed.match(dateRegex);
+  stitched.forEach((trimmed, idx) => {
+    const dateMatch = trimmed.match(PDF_DATE_RE);
     if (!dateMatch) return;
     const date = parseFlexibleDate(dateMatch[1]);
     if (!date) return;
 
-    // Strip all date substrings before scanning for monetary amounts so dates like 30.11.2026 never match as 30.11
-    const withoutDates = trimmed.replace(
-      /\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g,
-      ' ',
-    );
+    const withoutDates = trimmed
+      .replace(/\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g, ' ')
+      .replace(PDF_TIME_RE, ' ');
 
-    const amountMatches = Array.from(withoutDates.matchAll(amountRegex));
+    const amountMatches = Array.from(withoutDates.matchAll(PDF_AMOUNT_RE));
     if (amountMatches.length === 0) return;
 
     const parsedAmounts = amountMatches
@@ -438,7 +718,6 @@ export function extractTransactionsFromPdfLines(
     const txAmtObj = parsedAmounts[0];
     let amount = txAmtObj.val;
 
-    // Infer sign if raw number had no explicit +/-
     const hasExplicitSign = /^[+\-\u2212]/.test(txAmtObj.raw.trim());
     if (!hasExplicitSign) {
       if (INCOME_HINT_RE.test(trimmed)) {
@@ -446,23 +725,22 @@ export function extractTransactionsFromPdfLines(
       } else if (EXPENSE_HINT_RE.test(trimmed)) {
         amount = -Math.abs(amount);
       } else {
-        // Default bank statement line without '+' is usually an expense
         amount = -Math.abs(amount);
       }
     }
 
+    const lastAmt = parsedAmounts[parsedAmounts.length - 1];
     const balanceAfter =
-      parsedAmounts.length >= 2 ? parsedAmounts[parsedAmounts.length - 1].val : undefined;
+      parsedAmounts.length >= 2 && Math.abs(Math.abs(lastAmt.val) - Math.abs(txAmtObj.val)) > 0.01
+        ? lastAmt.val
+        : undefined;
 
     const curMatch = trimmed.match(/\b(BYN|USD|EUR|RUB|USDT)\b/i);
     const currency = normalizeCurrencyCode(curMatch?.[1], fallbackCurrency);
 
-    // Build clean description by removing date and amounts
-    let desc = trimmed
-      .replace(dateMatch[0], ' ')
-      .replace(txAmtObj.raw, ' ');
-    if (parsedAmounts.length >= 2) {
-      desc = desc.replace(parsedAmounts[parsedAmounts.length - 1].raw, ' ');
+    let desc = withoutDates.replace(txAmtObj.raw, ' ');
+    if (balanceAfter !== undefined) {
+      desc = desc.replace(lastAmt.raw, ' ');
     }
     desc = desc.replace(/\s+/g, ' ').trim() || 'Операция из PDF';
 
