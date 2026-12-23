@@ -133,4 +133,35 @@ describe('statementParser', () => {
     expect(parsed.transactions[1].amount).toBe(2200);
     expect(parsed.transactions[1].description).toContain('Аванс ООО ТЕХСОФТ');
   });
+
+  it('parses 1-decimal amounts (730.8 BYN) and ignores embedded contract dates (20.07.2022)', () => {
+    const rows: PdfRow[] = [
+      {
+        page: 1,
+        y: 650,
+        text: '15.01.2026  Зачисление Аванс (заработная плата) Январь, 2026 согл.дог. 1805 от 20. 07.2022  730.8 BYN  730.8 BYN',
+        items: [
+          { str: '15.01.2026', x: 30, y: 650, width: 60 },
+          { str: 'Зачисление Аванс (заработная плата) Январь, 2026 согл.дог. 1805 от 20.', x: 100, y: 650, width: 200 },
+          { str: '07.2022', x: 302, y: 650, width: 40 },
+          { str: '730.8 BYN', x: 380, y: 650, width: 60 },
+          { str: '730.8 BYN', x: 460, y: 650, width: 60 },
+        ],
+      },
+    ];
+
+    const parsed = extractTransactionsFromPdfRows(rows, 'BYN');
+    expect(parsed.transactions.length).toBe(1);
+    expect(parsed.transactions[0].date).toBe('2026-01-15');
+    expect(parsed.transactions[0].amount).toBe(730.8);
+    expect(parsed.transactions[0].balanceAfter).toBeUndefined();
+
+    const lineTxs = extractTransactionsFromPdfLines(
+      ['15.01.2026  Зачисление Аванс Январь, 2026 согл.дог. 1805 от 20.07.2022  730.8 BYN  730.8 BYN'],
+      'BYN',
+    );
+    expect(lineTxs.length).toBe(1);
+    expect(lineTxs[0].amount).toBe(730.8);
+    expect(lineTxs[0].balanceAfter).toBeUndefined();
+  });
 });

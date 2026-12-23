@@ -408,10 +408,11 @@ const INCOME_HINT_RE = /(зачисл|пополн|зарплат|аванс|в�
 const PDF_PREAMBLE_RE =
   /^(выписка за период|выписка по сч[её]ту|период выписки|входящий остаток|исходящий остаток|итого за период|итого по|всего по дебету|всего по кредиту|обороты за период|страница\s+\d+|стр\.\s*\d+)/i;
 
-const PDF_DATE_RE = /(\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2})/;
+const PDF_ROW_START_DATE_RE = /^\s*(\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2})/;
 const PDF_TIME_RE = /\b\d{2}:\d{2}(?::\d{2})?\b/g;
+const PDF_PARTIAL_DATE_RE = /\b\d{1,2}\.\d{4}\b/g;
 const PDF_AMOUNT_RE =
-  /[+\-\u2212]?\d[\d\s\u00a0\u202f]*(?:[.,]\d{2})(?![.\-/]\d)(?:\s?(?:BYN|USD|EUR|RUB|USDT|Br|[$€₽]))?/g;
+  /(?<![.\-/\d])[+\-\u2212]?\d[\d\s\u00a0\u202f]*(?:[.,]\d{1,2}(?![\d.\-/])(?:\s?(?:BYN|USD|EUR|RUB|RUR|USDT|Br|[$€₽]))?|\s+(?:BYN|USD|EUR|RUB|RUR|USDT|Br|[$€₽]))(?![\p{L}\d])/giu;
 
 const PDF_HEADER_KEYWORDS = [
   'дата',
@@ -525,7 +526,7 @@ export function extractTransactionsFromPdfRows(
   for (const row of rows) {
     if (isPdfNoiseRow(row.text, headerTexts)) continue;
 
-    const dateMatch = row.text.match(PDF_DATE_RE);
+    const dateMatch = row.text.match(PDF_ROW_START_DATE_RE);
     const parsedDate = dateMatch ? parseFlexibleDate(dateMatch[1]) : null;
 
     if (parsedDate) {
@@ -551,16 +552,22 @@ export function extractTransactionsFromPdfRows(
     const fullText = block.rows.map((r) => r.text).join(' ');
     const allItems: PdfTextItem[] = block.rows.flatMap((r) => r.items);
 
-    const amountItems: { item: PdfTextItem; val: number; raw: string }[] = [];
+    const amountItems: { item: PdfTextItem; val: number; raw: string; hasCurrency: boolean }[] = [];
     for (const item of allItems) {
       const stripped = item.str
         .replace(/\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g, ' ')
+        .replace(PDF_PARTIAL_DATE_RE, ' ')
         .replace(PDF_TIME_RE, ' ');
       const matches = Array.from(stripped.matchAll(PDF_AMOUNT_RE));
       for (const m of matches) {
         const val = parseFlexibleAmount(m[0]);
         if (val !== null && val !== 0) {
-          amountItems.push({ item, val, raw: m[0] });
+          amountItems.push({
+            item,
+            val,
+            raw: m[0],
+            hasCurrency: /(BYN|USD|EUR|RUB|RUR|USDT|Br|[$€₽])/i.test(m[0]),
+          });
         }
       }
     }
@@ -592,7 +599,9 @@ export function extractTransactionsFromPdfRows(
     }
 
     if (amount === null) {
-      const first = amountItems[0];
+      const currencyItems = amountItems.filter((a) => a.hasCurrency);
+      const preferredPool = currencyItems.length > 0 ? currencyItems : amountItems;
+      const first = preferredPool[0];
       amount = first.val;
       consumedAmountRaws.add(first.raw);
 
@@ -609,7 +618,7 @@ export function extractTransactionsFromPdfRows(
 
       if (amountItems.length >= 2) {
         const last = amountItems[amountItems.length - 1];
-        if (Math.abs(Math.abs(last.val) - Math.abs(first.val)) > 0.01) {
+        if (last !== first && Math.abs(Math.abs(last.val) - Math.abs(first.val)) > 0.01) {
           balanceAfter = last.val;
           consumedAmountRaws.add(last.raw);
         }
@@ -627,6 +636,7 @@ export function extractTransactionsFromPdfRows(
       for (const item of row.items) {
         const cleanedItem = item.str
           .replace(/\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g, ' ')
+          .replace(PDF_PARTIAL_DATE_RE, ' ')
           .replace(PDF_TIME_RE, ' ')
           .replace(PDF_AMOUNT_RE, ' ')
           .replace(/\s+/g, ' ')
@@ -683,7 +693,7 @@ export function extractTransactionsFromPdfLines(
     const trimmed = rawLine.trim();
     if (!trimmed || PDF_PREAMBLE_RE.test(trimmed)) continue;
 
-    if (PDF_DATE_RE.test(trimmed)) {
+    if (PDF_ROW_START_DATE_RE.test(trimmed)) {
       stitched.push(trimmed);
     } else if (stitched.length > 0) {
       stitched[stitched.length - 1] = `${stitched[stitched.length - 1]} ${trimmed}`;
@@ -693,13 +703,14 @@ export function extractTransactionsFromPdfLines(
   const result: RawTransaction[] = [];
 
   stitched.forEach((trimmed, idx) => {
-    const dateMatch = trimmed.match(PDF_DATE_RE);
+    const dateMatch = trimmed.match(PDF_ROW_START_DATE_RE);
     if (!dateMatch) return;
     const date = parseFlexibleDate(dateMatch[1]);
     if (!date) return;
 
     const withoutDates = trimmed
       .replace(/\d{2}[.\-/]\d{2}[.\-/]\d{2,4}|\d{4}-\d{2}-\d{2}/g, ' ')
+      .replace(PDF_PARTIAL_DATE_RE, ' ')
       .replace(PDF_TIME_RE, ' ');
 
     const amountMatches = Array.from(withoutDates.matchAll(PDF_AMOUNT_RE));
@@ -710,12 +721,18 @@ export function extractTransactionsFromPdfLines(
         raw: m[0],
         index: m.index ?? 0,
         val: parseFlexibleAmount(m[0]),
+        hasCurrency: /(BYN|USD|EUR|RUB|RUR|USDT|Br|[$€₽])/i.test(m[0]),
       }))
-      .filter((x): x is { raw: string; index: number; val: number } => x.val !== null && x.val !== 0);
+      .filter(
+        (x): x is { raw: string; index: number; val: number; hasCurrency: boolean } =>
+          x.val !== null && x.val !== 0,
+      );
 
     if (parsedAmounts.length === 0) return;
 
-    const txAmtObj = parsedAmounts[0];
+    const currencyItems = parsedAmounts.filter((a) => a.hasCurrency);
+    const preferredPool = currencyItems.length > 0 ? currencyItems : parsedAmounts;
+    const txAmtObj = preferredPool[0];
     let amount = txAmtObj.val;
 
     const hasExplicitSign = /^[+\-\u2212]/.test(txAmtObj.raw.trim());
@@ -731,18 +748,17 @@ export function extractTransactionsFromPdfLines(
 
     const lastAmt = parsedAmounts[parsedAmounts.length - 1];
     const balanceAfter =
-      parsedAmounts.length >= 2 && Math.abs(Math.abs(lastAmt.val) - Math.abs(txAmtObj.val)) > 0.01
+      parsedAmounts.length >= 2 &&
+      lastAmt !== txAmtObj &&
+      Math.abs(Math.abs(lastAmt.val) - Math.abs(txAmtObj.val)) > 0.01
         ? lastAmt.val
         : undefined;
 
     const curMatch = trimmed.match(/\b(BYN|USD|EUR|RUB|USDT)\b/i);
     const currency = normalizeCurrencyCode(curMatch?.[1], fallbackCurrency);
 
-    let desc = withoutDates.replace(txAmtObj.raw, ' ');
-    if (balanceAfter !== undefined) {
-      desc = desc.replace(lastAmt.raw, ' ');
-    }
-    desc = desc.replace(/\s+/g, ' ').trim() || 'Операция из PDF';
+    const desc =
+      withoutDates.replace(PDF_AMOUNT_RE, ' ').replace(/\s+/g, ' ').trim() || 'Операция из PDF';
 
     result.push({
       id: `tx-pdf-${idx}`,

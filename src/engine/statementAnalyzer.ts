@@ -84,6 +84,9 @@ const BOILERPLATE_PATTERNS: RegExp[] = [
   /(?<![\p{L}\p{N}])(card\s+payment|retail\s+purchase|pos\s+purchase|purchase)(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])mcc\s*\d{4}(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])(minsk|blr|belarus|минск|беларусь)(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])согл\.?\s*дог\.?.*$/giu,
+  /(?<![\p{L}\p{N}])(январ[ья]|феврал[ья]|март[а]?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья])(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])20\d{2}(?![\p{L}\p{N}])/giu,
 ];
 
 export function stripBankBoilerplate(raw: string): string {

@@ -78,6 +78,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const [dragOver, setDragOver] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [addedTxIds, setAddedTxIds] = useState<Set<string>>(new Set());
   const [targetAccountId, setTargetAccountId] = useState<string>(data.accounts[0]?.id ?? '');
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -113,6 +114,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       if (!c.alreadyExists) next.add(c.id);
     }
     setSelectedIds(next);
+    setAddedTxIds(new Set());
   };
 
   const processFile = async (file: File) => {
@@ -287,7 +289,8 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       },
       !activeScenario.isBase,
     );
-    showToast(`Добавлен ежемесячный поток «${title}»`);
+    setAddedTxIds((prev) => new Set(prev).add(tx.id));
+    showToast(`Добавлен ежемесячный поток «${title || tx.description}»`);
   };
 
   const handleCalibrateAccount = () => {
@@ -384,8 +387,8 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       )}
 
       {feedback && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-slate-900/95 px-4 py-3 text-xs font-semibold text-emerald-300 shadow-2xl backdrop-blur-md">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
           <span>{feedback}</span>
         </div>
       )}
@@ -921,21 +924,28 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                               : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
-                          {formatMoney(tx.amount, tx.currency, { signed: true })}
+                          {formatMoney(tx.amount, tx.currency, { signed: true, decimals: 2 })}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500">
                           {tx.balanceAfter !== undefined
-                            ? formatMoney(tx.balanceAfter, tx.currency)
+                            ? formatMoney(tx.balanceAfter, tx.currency, { decimals: 2 })
                             : '—'}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handlePromoteTxToFlow(tx)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:border-emerald-500 hover:text-emerald-600 dark:border-slate-700 dark:text-slate-300 dark:hover:text-emerald-400"
-                          >
-                            <Plus className="h-3 w-3" />В регулярные
-                          </button>
+                          {addedTxIds.has(tx.id) ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Добавлено
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handlePromoteTxToFlow(tx)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:border-emerald-500 hover:text-emerald-600 dark:border-slate-700 dark:text-slate-300 dark:hover:text-emerald-400"
+                            >
+                              <Plus className="h-3 w-3" />В регулярные
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

@@ -64,4 +64,31 @@ describe('statementAnalyzer', () => {
     expect(res.livingBuffer.transactionCount).toBe(3);
     expect(res.categoryBreakdown.reduce((s, c) => s + c.total, 0)).toBe(270);
   });
+
+  it('groups monthly salary payments even when month names and contract numbers differ', () => {
+    const txs: RawTransaction[] = [
+      {
+        id: 's1',
+        date: '2026-01-15',
+        description: 'Зачисление Аванс (заработная плата) Январь, 2026 согл.дог. 1805 от 20.07.2022',
+        amount: 730.8,
+        currency: 'BYN',
+      },
+      {
+        id: 's2',
+        date: '2026-02-15',
+        description: 'Зачисление Аванс (заработная плата) Февраль, 2026 согл.дог. 1805 от 20.07.2022',
+        amount: 730.8,
+        currency: 'BYN',
+      },
+    ];
+    const demo = createDemoData('2026-12-21');
+    const res = analyzeStatement(txs, [], demo.baseCurrency, demo.fxRates);
+
+    expect(res.totalIncome).toBeCloseTo(1461.6, 2);
+    expect(res.recurringCandidates.length).toBe(1);
+    expect(res.recurringCandidates[0].kind).toBe('income');
+    expect(res.recurringCandidates[0].category).toBe('salary');
+    expect(res.recurringCandidates[0].amount).toBeCloseTo(730.8, 2);
+  });
 });
