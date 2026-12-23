@@ -76,25 +76,23 @@ export interface FinancialGoal {
   enabled: boolean;
 }
 
-export interface SnapshotAccountEntry {
-  accountId: string;
-  name: string;
+export interface StoredTransaction {
+  id: string;
+  dedupeKey: string;
+  date: string;
+  description: string;
+  merchantRaw?: string;
+  mcc?: string;
+  amount: number;
   currency: CurrencyCode;
-  balance: number;
-  type: AccountType;
-  isLiquid: boolean;
+  balanceAfter?: number;
+  sourceFile?: string;
 }
 
-export interface BalanceSnapshot {
-  id: string;
-  /** YYYY-MM-DD */
+export interface StatementEndingBalance {
+  amount: number;
+  currency: CurrencyCode;
   date: string;
-  baseCurrency: CurrencyCode;
-  liquidBalance: number;
-  netWorth: number;
-  debtBalance: number;
-  note?: string;
-  accounts: SnapshotAccountEntry[];
 }
 
 export interface ScenarioOverrides {
@@ -129,10 +127,6 @@ export type ThemeMode = 'dark' | 'light';
 
 export type Locale = 'ru' | 'en';
 
-export type UiMode = 'simple' | 'pro';
-
-export type SimpleHorizonMonths = 6 | 12 | 24 | 60;
-
 export type SpendTier = 'fixed' | 'essential_flex' | 'cuttable' | 'uncategorized';
 
 export type SpendCategory =
@@ -159,25 +153,9 @@ export interface MerchantRule {
   label?: string;
 }
 
-export interface SimpleConfig {
-  currentCash: number;
-  foreignStashUsd: number;
-  monthlyIncome: number;
-  monthlyExpense: number;
-  safetyBuffer: number;
-  horizonMonths: SimpleHorizonMonths;
-  purchaseName: string;
-  purchaseAmount: number;
-  purchaseInMonths: number;
-  goalName: string;
-  goalAmount: number;
-}
-
 export interface FinanceData {
   version: 1;
   locale: Locale;
-  uiMode: UiMode;
-  simpleConfig: SimpleConfig;
   baseCurrency: CurrencyCode;
   /** fxRates[c] = value of 1 unit of c in baseCurrency. fxRates[baseCurrency] === 1 */
   fxRates: Record<string, number>;
@@ -187,8 +165,9 @@ export interface FinanceData {
   recurringFlows: RecurringFlow[];
   oneTimeEvents: OneTimeEvent[];
   goals: FinancialGoal[];
-  snapshots: BalanceSnapshot[];
   merchantRules: MerchantRule[];
+  importedTransactions: StoredTransaction[];
+  lastStatementEndingBalance: StatementEndingBalance | null;
   scenarios: Scenario[];
   activeScenarioId: string;
   compareScenarioId: string | null;

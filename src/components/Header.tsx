@@ -12,7 +12,6 @@ import {
   Sun,
   Trash2,
   Upload,
-  Wand2,
 } from 'lucide-react';
 import { isEncryptedBackup } from '../engine/cryptoBackup';
 import { useI18n } from '../i18n';
@@ -20,7 +19,6 @@ import { useFinanceStore } from '../store/useFinanceStore';
 import { CurrencyCode } from '../types/finance';
 import { BackupModal } from './BackupModal';
 import { HelpModal } from './HelpModal';
-import { SetupWizardModal } from './SetupWizardModal';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -30,7 +28,6 @@ interface BeforeInstallPromptEvent extends Event {
 export const Header: React.FC = () => {
   const {
     data,
-    setUiMode,
     setActiveScenario,
     setCompareScenario,
     cloneScenario,
@@ -52,7 +49,6 @@ export const Header: React.FC = () => {
   const [backupMode, setBackupMode] = useState<'export' | 'import' | null>(null);
   const [pendingEncrypted, setPendingEncrypted] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [wizardOpen, setWizardOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -155,24 +151,6 @@ export const Header: React.FC = () => {
               </button>
             )}
 
-            {/* Simple / Pro mode switcher */}
-            <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100/70 p-0.5 dark:border-slate-800 dark:bg-slate-900">
-              {(['simple', 'pro'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setUiMode(mode)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                    data.uiMode === mode
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {mode === 'simple' ? t('modeSimple') : t('modePro')}
-                </button>
-              ))}
-            </div>
-
             {/* RU / EN switcher */}
             <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100/70 p-0.5 dark:border-slate-800 dark:bg-slate-900">
               {(['ru', 'en'] as const).map((loc) => (
@@ -208,18 +186,6 @@ export const Header: React.FC = () => {
                 </button>
               ))}
             </div>
-
-            {/* Quick Setup Wizard button (Pro mode only) */}
-            {data.uiMode === 'pro' && (
-              <button
-                type="button"
-                onClick={() => setWizardOpen(true)}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                {t('wizardBtn')}
-              </button>
-            )}
 
             {/* Help / Guide button */}
             <button
@@ -323,8 +289,7 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        {/* Bottom Row: Scenario Branches + Compare Selector (Pro mode only) */}
-        {data.uiMode === 'pro' && (
+        {/* Bottom Row: Scenario Branches + Compare Selector */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800/70">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-medium text-slate-400">{t('branchLabel')}</span>
@@ -404,7 +369,6 @@ export const Header: React.FC = () => {
             </select>
           </div>
         </div>
-        )}
 
         {importFeedback && (
           <div className="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
@@ -424,7 +388,6 @@ export const Header: React.FC = () => {
       />
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
-      <SetupWizardModal open={wizardOpen} onClose={() => setWizardOpen(false)} />
     </header>
   );
 };

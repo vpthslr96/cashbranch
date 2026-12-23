@@ -11,25 +11,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { History, MapPin } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { CurrencyCode, HorizonKey, Scenario, SimulationResult } from '../types/finance';
 import { compareSimulations } from '../engine/simulator';
 import { formatCompactAxis, formatFullDate, formatMoney, formatShortDate } from '../utils/format';
 import { InfoTip } from './InfoTip';
 
-export interface HistoricalChartPoint {
-  date: string;
-  liquidBalance: number;
-  netWorth: number;
-}
-
 interface CashFlowChartProps {
   activeScenario: Scenario;
   activeSim: SimulationResult;
   compareScenario: Scenario | null;
   compareSim: SimulationResult | null;
-  historicalPoints?: HistoricalChartPoint[];
   todayIso: string;
   horizon: HorizonKey;
   onHorizonChange: (h: HorizonKey) => void;
@@ -52,8 +45,6 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
   activeSim,
   compareScenario,
   compareSim,
-  historicalPoints,
-  todayIso,
   horizon,
   onHorizonChange,
   baseCurrency,
@@ -63,15 +54,7 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
   const { locale, t } = useI18n();
   const [metric, setMetric] = useState<'liquid' | 'netWorth'>('liquid');
   const [showMarkers, setShowMarkers] = useState(true);
-  const [showHistory, setShowHistory] = useState(true);
-
   const includeYear = horizon === '2y' || horizon === '5y' || horizon === '10y';
-
-  const pastPoints = useMemo(
-    () => (historicalPoints ?? []).filter((p) => p.date < todayIso),
-    [historicalPoints, todayIso],
-  );
-  const hasHistory = pastPoints.length > 0;
 
   const comparison = useMemo(() => {
     if (!compareSim) return null;
@@ -79,16 +62,12 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
   }, [activeSim, compareSim]);
 
   const chartData = useMemo(() => {
-    const forecastRows = comparison
+    return comparison
       ? comparison.chartSeries.map((pt) => ({
           label: pt.label,
           date: pt.date,
           activeVal: (metric === 'liquid' ? pt.activeLiquid : pt.activeNetWorth) as number | undefined,
           compareVal: (metric === 'liquid' ? pt.compareLiquid : pt.compareNetWorth) as number | undefined,
-          historyVal:
-            pt.date === todayIso && showHistory && pastPoints.length > 0
-              ? ((metric === 'liquid' ? pt.activeLiquid : pt.activeNetWorth) as number | undefined)
-              : (undefined as number | undefined),
           events: pt.events,
         }))
       : activeSim.chartSeries.map((pt) => ({
@@ -96,28 +75,9 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
           date: pt.date,
           activeVal: (metric === 'liquid' ? pt.liquidBalance : pt.netWorth) as number | undefined,
           compareVal: undefined as number | undefined,
-          historyVal:
-            pt.date === todayIso && showHistory && pastPoints.length > 0
-              ? ((metric === 'liquid' ? pt.liquidBalance : pt.netWorth) as number | undefined)
-              : (undefined as number | undefined),
           events: pt.events,
         }));
-
-    if (!showHistory || pastPoints.length === 0) {
-      return forecastRows;
-    }
-
-    const historyRows = pastPoints.map((hp) => ({
-      label: formatShortDate(hp.date, locale, includeYear),
-      date: hp.date,
-      activeVal: undefined as number | undefined,
-      compareVal: undefined as number | undefined,
-      historyVal: (metric === 'liquid' ? hp.liquidBalance : hp.netWorth) as number | undefined,
-      events: [] as typeof forecastRows[number]['events'],
-    }));
-
-    return [...historyRows, ...forecastRows];
-  }, [activeSim, comparison, metric, pastPoints, showHistory, todayIso, includeYear]);
+  }, [activeSim, comparison, metric]);
 
   const dateSet = useMemo(() => new Set(chartData.map((d) => d.date)), [chartData]);
   const visibleMarkers = useMemo(
@@ -164,21 +124,6 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
             <MapPin className="h-3.5 w-3.5" />
             {t('markersBtn')}
           </button>
-
-          {hasHistory && (
-            <button
-              type="button"
-              onClick={() => setShowHistory((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                showHistory
-                  ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-                  : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
-              }`}
-            >
-              <History className="h-3.5 w-3.5" />
-              {t('historyBtn')}
-            </button>
-          )}
         </div>
 
         <div className="flex items-center rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
@@ -305,17 +250,6 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
                       {formatFullDate(row.date, locale)}
                     </div>
                     <div className="mt-1.5 space-y-1 tabular-nums">
-                      {row.historyVal !== undefined && row.activeVal === undefined && (
-                        <div className="flex items-center justify-between gap-4">
-                          <span className="flex items-center gap-1.5 text-cyan-600 dark:text-cyan-400">
-                            <span className="h-2 w-2 rounded-full bg-cyan-500" />
-                            Факт (история):
-                          </span>
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {formatMoney(row.historyVal, baseCurrency)}
-                          </span>
-                        </div>
-                      )}
                       {row.activeVal !== undefined && (
                         <div className="flex items-center justify-between gap-4">
                           <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
@@ -425,32 +359,6 @@ export const CashFlowChart: React.FC<CashFlowChartProps> = ({
                   }}
                 />
               ))}
-
-            {showHistory && hasHistory && (
-              <ReferenceLine
-                x={todayIso}
-                stroke="#64748b"
-                strokeDasharray="3 3"
-                label={{
-                  value: t('todayLabel'),
-                  position: 'insideTopLeft',
-                  fill: '#94a3b8',
-                  fontSize: 10,
-                }}
-              />
-            )}
-
-            {showHistory && hasHistory && (
-              <Line
-                type="monotone"
-                dataKey="historyVal"
-                stroke="#06b6d4"
-                strokeWidth={2.5}
-                dot={{ r: 3 }}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            )}
 
             <Area
               type="monotone"

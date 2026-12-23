@@ -44,12 +44,14 @@ import {
   ParsedCsvPreview,
   RawTransaction,
 } from '../engine/statementParser';
+import { storedToRawTransactions } from '../engine/statementStore';
 import { useFinanceStore } from '../store/useFinanceStore';
-import { RecurrenceFrequency, Scenario, SpendCategory } from '../types/finance';
+import { RecurrenceFrequency, Scenario, SimulationResult, SpendCategory } from '../types/finance';
 import { formatFullRuDate, formatMoney } from '../utils/format';
 
 interface ImportTabProps {
   activeScenario: Scenario;
+  sim: SimulationResult;
 }
 
 const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
@@ -82,7 +84,7 @@ function formatMonthPill(ym: string): string {
   return `${RU_MONTH_NAMES[idx] ?? m} ${y}`;
 }
 
-export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
+export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario, sim }) => {
   const {
     data,
     addFlow,
@@ -90,6 +92,10 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     calibrateAccountBalance,
     upsertMerchantRule,
     deleteMerchantRule,
+    mergeImportedTransactions,
+    replaceLastImportBatch,
+    clearImportedTransactions,
+    applyLeakSavingsToScenario,
   } = useFinanceStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -100,7 +106,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const [activeSheet, setActiveSheet] = useState<string>('');
   const [csvPreview, setCsvPreview] = useState<ParsedCsvPreview | null>(null);
   const [mapping, setMapping] = useState<CsvColumnMapping | null>(null);
-  const [pdfTransactions, setPdfTransactions] = useState<RawTransaction[] | null>(null);
+  const [lastAddedIds, setLastAddedIds] = useState<string[]>([]);
   const [pdfMeta, setPdfMeta] = useState<{
     detectedColumns: string[];
     rawSampleLines: string[];
@@ -128,18 +134,20 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     setTimeout(() => setFeedback(null), 3500);
   };
 
-  const transactions = useMemo(() => {
+  const currentUploadTxs = useMemo(() => {
     if (sourceKind === 'tabular' && parseMode === 'lines' && csvPreview?.allRows) {
       return extractTransactionsFromExcelLines(csvPreview.allRows, data.baseCurrency);
     }
     if (sourceKind === 'tabular' && csvPreview && mapping) {
       return extractTransactionsFromCsv(csvPreview, mapping, data.baseCurrency);
     }
-    if (sourceKind === 'pdf' && pdfTransactions) {
-      return pdfTransactions;
-    }
     return [];
-  }, [sourceKind, parseMode, csvPreview, mapping, pdfTransactions, data.baseCurrency]);
+  }, [sourceKind, parseMode, csvPreview, mapping, data.baseCurrency]);
+
+  const transactions = useMemo(
+    () => storedToRawTransactions(data.importedTransactions ?? []),
+    [data.importedTransactions],
+  );
 
   const analysis = useMemo(
     () =>
@@ -148,9 +156,16 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         data.recurringFlows,
         data.baseCurrency,
         data.fxRates,
-        csvPreview?.preambleEndingBalance,
+        csvPreview?.preambleEndingBalance ?? data.lastStatementEndingBalance,
       ),
-    [transactions, data.recurringFlows, data.baseCurrency, data.fxRates, csvPreview?.preambleEndingBalance],
+    [
+      transactions,
+      data.recurringFlows,
+      data.baseCurrency,
+      data.fxRates,
+      csvPreview?.preambleEndingBalance,
+      data.lastStatementEndingBalance,
+    ],
   );
 
   const merchantRules = data.merchantRules ?? [];
@@ -179,11 +194,53 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     setTxFilter('all');
   };
 
-  const applyTabularPreview = (preview: ParsedCsvPreview) => {
+  const persistAndAnalyze = (
+    incomingTxs: RawTransaction[],
+    sourceFileLabel: string,
+    preambleBal?: ParsedCsvPreview['preambleEndingBalance'],
+    replacePrevIds?: string[],
+  ) => {
+    const endingBal = preambleBal
+      ? {
+          amount: preambleBal.amount,
+          currency: preambleBal.currency,
+          date:
+            preambleBal.date ??
+            incomingTxs[incomingTxs.length - 1]?.date ??
+            getTodayIso(),
+        }
+      : undefined;
+
+    const saveRes =
+      replacePrevIds !== undefined
+        ? replaceLastImportBatch(replacePrevIds, incomingTxs, sourceFileLabel, endingBal)
+        : mergeImportedTransactions(incomingTxs, sourceFileLabel, endingBal);
+
+    setLastAddedIds(saveRes.addedIds);
+    showToast(
+      `Сохранено: +${saveRes.added} опер.${
+        saveRes.skippedDuplicates > 0 ? ` (дублей пропущено: ${saveRes.skippedDuplicates})` : ''
+      }`,
+    );
+
+    const res = analyzeStatement(
+      incomingTxs,
+      data.recurringFlows,
+      data.baseCurrency,
+      data.fxRates,
+      endingBal,
+    );
+    syncDefaultSelection(res.recurringCandidates);
+  };
+
+  const applyTabularPreview = (
+    preview: ParsedCsvPreview,
+    sourceFileLabel: string,
+    replacePrevIds?: string[],
+  ) => {
     setSourceKind('tabular');
     setCsvPreview(preview);
     setMapping(preview.mapping);
-    setPdfTransactions(null);
     setPdfMeta(null);
 
     const colTxs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
@@ -197,12 +254,43 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
 
     setParseMode(useLines ? 'lines' : 'columns');
     const chosenTxs = useLines ? lineTxs : colTxs;
-    if (useLines) {
-      showToast(`Определён построчный формат Excel (из PDF) — найдено операций: ${lineTxs.length}`);
-    }
+    persistAndAnalyze(chosenTxs, sourceFileLabel, preview.preambleEndingBalance, replacePrevIds);
+  };
 
-    const res = analyzeStatement(chosenTxs, data.recurringFlows, data.baseCurrency, data.fxRates);
-    syncDefaultSelection(res.recurringCandidates);
+  const updateActiveMapping = (nextMapping: CsvColumnMapping) => {
+    setMapping(nextMapping);
+    if (csvPreview) {
+      const txs = extractTransactionsFromCsv(csvPreview, nextMapping, data.baseCurrency);
+      const res = replaceLastImportBatch(
+        lastAddedIds,
+        txs,
+        fileName ?? undefined,
+        csvPreview.preambleEndingBalance
+          ? {
+              amount: csvPreview.preambleEndingBalance.amount,
+              currency: csvPreview.preambleEndingBalance.currency,
+              date:
+                csvPreview.preambleEndingBalance.date ??
+                txs[txs.length - 1]?.date ??
+                getTodayIso(),
+            }
+          : undefined,
+      );
+      setLastAddedIds(res.addedIds);
+    }
+  };
+
+  const switchParseMode = (mode: 'columns' | 'lines') => {
+    setParseMode(mode);
+    if (!csvPreview) return;
+    const txs =
+      mode === 'lines' && csvPreview.allRows
+        ? extractTransactionsFromExcelLines(csvPreview.allRows, data.baseCurrency)
+        : mapping
+          ? extractTransactionsFromCsv(csvPreview, mapping, data.baseCurrency)
+          : [];
+    const res = replaceLastImportBatch(lastAddedIds, txs, fileName ?? undefined);
+    setLastAddedIds(res.addedIds);
   };
 
   const processFile = async (file: File) => {
@@ -235,18 +323,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         setActiveSheet('');
         setCsvPreview(null);
         setMapping(null);
-        setPdfTransactions(parsed.transactions);
         setPdfMeta({
           detectedColumns: parsed.detectedColumns,
           rawSampleLines: parsed.rawSampleLines,
         });
-        const res = analyzeStatement(
-          parsed.transactions,
-          data.recurringFlows,
-          data.baseCurrency,
-          data.fxRates,
-        );
-        syncDefaultSelection(res.recurringCandidates);
+        persistAndAnalyze(parsed.transactions, file.name);
       } else if (isExcel) {
         const { readExcelWorkbook } = await import('../engine/excelReader');
         const wb = await readExcelWorkbook(buffer);
@@ -254,13 +335,13 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         setActiveSheet(wb.defaultSheet);
         const sheetRows = wb.sheets[wb.defaultSheet] ?? [];
         const preview = detectTabularStructure(sheetRows, { sourceFormat: 'excel' });
-        applyTabularPreview(preview);
+        applyTabularPreview(preview, file.name);
       } else {
         setExcelWorkbook(null);
         setActiveSheet('');
         const { text, encoding } = decodeFileBuffer(buffer);
         const preview = detectCsvStructure(text, encoding);
-        applyTabularPreview(preview);
+        applyTabularPreview(preview, file.name);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка чтения файла');
@@ -274,7 +355,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     setActiveSheet(sheetName);
     const sheetRows = excelWorkbook.sheets[sheetName] ?? [];
     const preview = detectTabularStructure(sheetRows, { sourceFormat: 'excel' });
-    applyTabularPreview(preview);
+    applyTabularPreview(preview, fileName ?? 'excel', lastAddedIds);
   };
 
   const handleHeaderRowChange = (newHeaderIdx: number) => {
@@ -286,7 +367,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       forcedHeaderRowIndex: newHeaderIdx,
     });
     setCsvPreview(nextPreview);
-    setMapping(nextPreview.mapping);
+    updateActiveMapping(nextPreview.mapping);
   };
 
   const handleLoadSample = () => {
@@ -297,7 +378,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     const csvText = createSampleStatementCsv(today);
     const preview = detectCsvStructure(csvText, 'utf-8');
     setFileName('sample-bank-statement-3m.csv');
-    applyTabularPreview(preview);
+    applyTabularPreview(preview, 'sample-bank-statement-3m.csv');
   };
 
   const toggleCandidate = (id: string) => {
@@ -474,16 +555,27 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   };
 
   const descLooksNumeric = useMemo(() => {
-    if (sourceKind !== 'tabular' || parseMode !== 'columns' || transactions.length === 0) {
+    if (sourceKind !== 'tabular' || parseMode !== 'columns' || currentUploadTxs.length === 0) {
       return false;
     }
-    const sample = transactions.slice(0, 20);
+    const sample = currentUploadTxs.slice(0, 20);
     const numOnlyCount = sample.filter((tx) => {
       const stripped = tx.description.replace(/\b(BYN|USD|EUR|RUB|RUR|USDT|Br)\b/gi, '');
       return (stripped.match(/\p{L}/gu)?.length ?? 0) < 2;
     }).length;
     return numOnlyCount / sample.length >= 0.6;
-  }, [sourceKind, parseMode, transactions]);
+  }, [sourceKind, parseMode, currentUploadTxs]);
+
+  const firstActiveGoal = sim.goalProgress[0] ?? null;
+
+  const handleApplyLeakSavings = () => {
+    if (perMonthCutSavings <= 0) return;
+    applyLeakSavingsToScenario(perMonthCutSavings, cutPct);
+    showToast(
+      `Создана ветка «Экономия −${cutPct}% утечек» (+${formatMoney(perMonthCutSavings, data.baseCurrency)}/мес)`,
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="space-y-5">
@@ -596,7 +688,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             <div className="flex items-center rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
               <button
                 type="button"
-                onClick={() => setParseMode('columns')}
+                onClick={() => switchParseMode('columns')}
                 className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                   parseMode === 'columns'
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
@@ -607,7 +699,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               </button>
               <button
                 type="button"
-                onClick={() => setParseMode('lines')}
+                onClick={() => switchParseMode('lines')}
                 className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                   parseMode === 'lines'
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
@@ -676,7 +768,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               </label>
               <select
                 value={mapping.dateCol}
-                onChange={(e) => setMapping({ ...mapping, dateCol: Number(e.target.value) })}
+                onChange={(e) => updateActiveMapping({ ...mapping, dateCol: Number(e.target.value) })}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                     {csvPreview.headers.map((h, i) => (
@@ -694,7 +786,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               <select
                 value={mapping.descriptionCol}
                 onChange={(e) =>
-                  setMapping({ ...mapping, descriptionCol: Number(e.target.value) })
+                  updateActiveMapping({ ...mapping, descriptionCol: Number(e.target.value) })
                 }
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -714,7 +806,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.amountCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, amountCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, amountCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -735,7 +827,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.typeCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, typeCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, typeCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -756,7 +848,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.debitCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, debitCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, debitCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -777,7 +869,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.creditCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, creditCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, creditCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -798,7 +890,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.currencyCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, currencyCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, currencyCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -819,7 +911,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.mccCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, mccCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, mccCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -840,7 +932,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 value={mapping.balanceCol ?? -1}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  setMapping({ ...mapping, balanceCol: val === -1 ? null : val });
+                  updateActiveMapping({ ...mapping, balanceCol: val === -1 ? null : val });
                 }}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
@@ -924,6 +1016,25 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       {/* Analysis Results */}
       {transactions.length > 0 && (
         <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white/80 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/50">
+            <span className="font-medium text-slate-600 dark:text-slate-300">
+              Сохранено в локальной базе: <strong className="text-slate-900 dark:text-white">{transactions.length}</strong> опер.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm('Очистить всю сохранённую историю операций?')) {
+                  clearImportedTransactions();
+                  setLastAddedIds([]);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Очистить историю
+            </button>
+          </div>
+
           {/* Summary Strip */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
@@ -1094,6 +1205,19 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 <div className="text-[10px] text-blue-700/80 dark:text-blue-300/80">
                   Это +{formatMoney(perMonthCutSavings * 12, data.baseCurrency)} за год
                 </div>
+                {firstActiveGoal && (
+                  <div className="mt-1 text-[10px] text-slate-600 dark:text-slate-300">
+                    Цель «{firstActiveGoal.name}»: ускорит накопление
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={perMonthCutSavings <= 0}
+                  onClick={handleApplyLeakSavings}
+                  className="mt-2.5 w-full rounded-lg bg-blue-600 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-500 disabled:opacity-40"
+                >
+                  Применить экономию в план
+                </button>
               </div>
             </div>
 

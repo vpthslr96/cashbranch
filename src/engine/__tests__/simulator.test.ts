@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultOverrides, createDemoData, createEmptySimpleConfig } from '../../data/demoData';
+import { createDefaultOverrides, createDemoData } from '../../data/demoData';
 import { FinanceData, RecurringFlow } from '../../types/finance';
 import { convertToBase, computeCurrencyExposure, rebaseFxRates } from '../currency';
 import * as dateUtils from '../dateUtils';
@@ -76,8 +76,6 @@ describe('cash-flow simulator', () => {
     const data: FinanceData = {
       version: 1,
       locale: 'ru',
-      uiMode: 'pro',
-      simpleConfig: createEmptySimpleConfig(),
       baseCurrency: 'BYN',
       fxRates: { BYN: 1 },
       fxUpdatedAt: '2026-01-01',
@@ -106,8 +104,9 @@ describe('cash-flow simulator', () => {
         },
       ],
       goals: [],
-      snapshots: [],
       merchantRules: [],
+      importedTransactions: [],
+      lastStatementEndingBalance: null,
       scenarios: [
         {
           id: 'sc-base',
@@ -144,8 +143,6 @@ describe('cash-flow simulator', () => {
     const data: FinanceData = {
       version: 1,
       locale: 'ru',
-      uiMode: 'pro',
-      simpleConfig: createEmptySimpleConfig(),
       baseCurrency: 'BYN',
       fxRates: { BYN: 1 },
       fxUpdatedAt: '2026-01-01',
@@ -188,8 +185,9 @@ describe('cash-flow simulator', () => {
       ],
       oneTimeEvents: [],
       goals: [],
-      snapshots: [],
       merchantRules: [],
+      importedTransactions: [],
+      lastStatementEndingBalance: null,
       scenarios: [
         {
           id: 'sc-base',

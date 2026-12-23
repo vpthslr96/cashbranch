@@ -3,18 +3,15 @@ import { get, set } from 'idb-keyval';
 import {
   createDefaultOverrides,
   createDemoData,
-  createDemoSimpleConfig,
   createEmptyData,
-  createEmptySimpleConfig,
 } from '../data/demoData';
-import { convertToBase, fetchLiveFxRates, rebaseFxRates } from '../engine/currency';
-import { addMonths, getTodayIso, parseIsoDate } from '../engine/dateUtils';
+import { fetchLiveFxRates, rebaseFxRates } from '../engine/currency';
+import { getTodayIso, parseIsoDate } from '../engine/dateUtils';
 import { calculateLoanSchedule, LoanParams } from '../engine/loanMath';
-import { buildDataFromQuickSetup, QuickSetupPayload } from '../engine/quickSetup';
-import { buildSnapshotFromState } from '../engine/snapshots';
+import { RawTransaction } from '../engine/statementParser';
+import { mergeStoredTransactions } from '../engine/statementStore';
 import {
   Account,
-  BalanceSnapshot,
   CurrencyCode,
   FinanceData,
   FinancialGoal,
@@ -22,12 +19,10 @@ import {
   Locale,
   MerchantRule,
   OneTimeEvent,
-  RecurrenceFrequency,
   RecurringFlow,
   Scenario,
   ScenarioOverrides,
-  SimpleConfig,
-  UiMode,
+  StatementEndingBalance,
 } from '../types/finance';
 
 const STORAGE_KEY = 'cashbranch_finance_v1';
@@ -38,81 +33,19 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function monthlyFactor(freq: RecurrenceFrequency): number {
-  switch (freq) {
-    case 'daily':
-      return 30.4375;
-    case 'weekly':
-      return 4.345;
-    case 'biweekly':
-      return 2.1725;
-    case 'monthly':
-      return 1;
-    case 'quarterly':
-      return 1 / 3;
-    case 'yearly':
-      return 1 / 12;
-  }
-}
-
-function deriveSimpleConfigFromLegacy(raw: FinanceData): SimpleConfig {
-  const defaults = createDemoSimpleConfig();
-  const rates = raw.fxRates ?? {};
-  let currentCash = 0;
-  let foreignStashUsd = 0;
-
-  for (const acc of raw.accounts ?? []) {
-    if (!acc.isLiquid || acc.type === 'credit') continue;
-    if (acc.currency === 'USD' && raw.baseCurrency !== 'USD') {
-      foreignStashUsd += acc.balance;
-    } else {
-      currentCash += convertToBase(acc.balance, acc.currency, raw.baseCurrency, rates, 0);
-    }
-  }
-
-  let monthlyIncome = 0;
-  let monthlyExpense = 0;
-  for (const f of raw.recurringFlows ?? []) {
-    if (!f.enabled) continue;
-    const baseAmt = convertToBase(f.amount, f.currency, raw.baseCurrency, rates, 0);
-    const monthly = baseAmt * monthlyFactor(f.frequency);
-    if (f.kind === 'income') monthlyIncome += monthly;
-    else monthlyExpense += monthly;
-  }
-
-  const firstGoal = (raw.goals ?? []).find((g) => g.enabled);
-  const hasAny = (raw.accounts?.length ?? 0) > 0 || (raw.recurringFlows?.length ?? 0) > 0;
-  if (!hasAny) {
-    return defaults;
-  }
-
-  return {
-    ...defaults,
-    currentCash: Math.round(currentCash),
-    foreignStashUsd: Math.round(foreignStashUsd),
-    monthlyIncome: Math.round(monthlyIncome),
-    monthlyExpense: Math.round(monthlyExpense),
-    safetyBuffer: Math.round(raw.safetyBuffer ?? 0),
-    goalName: firstGoal ? firstGoal.name : defaults.goalName,
-    goalAmount: firstGoal
-      ? Math.round(convertToBase(firstGoal.targetAmount, firstGoal.currency, raw.baseCurrency, rates, 0))
-      : defaults.goalAmount,
-  };
-}
-
 function normalizeFinanceData(raw: FinanceData): FinanceData {
-  const simpleConfig: SimpleConfig = raw.simpleConfig
-    ? { ...createDemoSimpleConfig(), ...raw.simpleConfig }
-    : deriveSimpleConfigFromLegacy(raw);
+  const rest = { ...raw } as FinanceData & Record<string, unknown>;
+  delete rest.uiMode;
+  delete rest.simpleConfig;
+  delete rest.snapshots;
 
   return {
-    ...raw,
+    ...rest,
     locale: raw.locale === 'en' ? 'en' : 'ru',
-    uiMode: raw.uiMode === 'pro' ? 'pro' : 'simple',
-    simpleConfig,
     goals: Array.isArray(raw.goals) ? raw.goals : [],
-    snapshots: Array.isArray(raw.snapshots) ? raw.snapshots : [],
     merchantRules: Array.isArray(raw.merchantRules) ? raw.merchantRules : [],
+    importedTransactions: Array.isArray(raw.importedTransactions) ? raw.importedTransactions : [],
+    lastStatementEndingBalance: raw.lastStatementEndingBalance ?? null,
     scenarios: raw.scenarios.map((s) => ({
       ...s,
       overrides: {
@@ -187,17 +120,20 @@ interface FinanceStore {
   toggleGoal: (id: string) => void;
   deleteGoal: (id: string) => void;
 
-  // Snapshots (Plan vs Actual)
-  captureSnapshot: (note?: string, dateIso?: string) => void;
-  addManualSnapshot: (entry: {
-    date: string;
-    liquidBalance: number;
-    netWorth: number;
-    note?: string;
-  }) => void;
-  deleteSnapshot: (id: string) => void;
-
-  // Merchant rules (Statement Spend Audit)
+  // Imported statement history & rules
+  mergeImportedTransactions: (
+    txs: RawTransaction[],
+    sourceFile?: string,
+    endingBalance?: StatementEndingBalance | null,
+  ) => { added: number; skippedDuplicates: number; total: number; addedIds: string[] };
+  replaceLastImportBatch: (
+    prevAddedIds: string[],
+    txs: RawTransaction[],
+    sourceFile?: string,
+    endingBalance?: StatementEndingBalance | null,
+  ) => { added: number; skippedDuplicates: number; total: number; addedIds: string[] };
+  clearImportedTransactions: () => void;
+  applyLeakSavingsToScenario: (monthlySavingsInBase: number, cutPct: number) => string;
   upsertMerchantRule: (rule: Omit<MerchantRule, 'id'>) => void;
   deleteMerchantRule: (id: string) => void;
 
@@ -220,10 +156,6 @@ interface FinanceStore {
   deleteScenario: (id: string) => void;
 
   // Settings & FX
-  setUiMode: (mode: UiMode) => void;
-  updateSimpleConfig: (patch: Partial<SimpleConfig>) => void;
-  resetSimpleConfig: () => void;
-  syncSimpleToPro: () => void;
   setHorizon: (horizon: HorizonKey) => void;
   setBaseCurrency: (newBase: CurrencyCode) => void;
   setFxRate: (currency: CurrencyCode, rate: number) => void;
@@ -238,7 +170,6 @@ interface FinanceStore {
   importJson: (raw: string) => { ok: boolean; error?: string };
   loadDemoData: () => void;
   resetToEmpty: () => void;
-  applyQuickSetup: (payload: QuickSetupPayload) => void;
 }
 
 function commit(
@@ -540,36 +471,122 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
       goals: (d.goals ?? []).filter((g) => g.id !== id),
     })),
 
-  captureSnapshot: (note, dateIso = getTodayIso()) =>
+  mergeImportedTransactions: (txs, sourceFile, endingBalance) => {
+    let summary = { added: 0, skippedDuplicates: 0, total: 0, addedIds: [] as string[] };
     commit(setState, (d) => {
-      const snap = buildSnapshotFromState(d, dateIso, note);
-      const filtered = (d.snapshots ?? []).filter((s) => s.date !== dateIso);
-      const next = [...filtered, snap].sort((a, b) => a.date.localeCompare(b.date));
-      return { ...d, snapshots: next };
-    }),
-
-  addManualSnapshot: (entry) =>
-    commit(setState, (d) => {
-      const snap: BalanceSnapshot = {
-        id: uid('snap'),
-        date: entry.date,
-        baseCurrency: d.baseCurrency,
-        liquidBalance: entry.liquidBalance,
-        netWorth: entry.netWorth,
-        debtBalance: 0,
-        note: entry.note?.trim() || undefined,
-        accounts: [],
+      const res = mergeStoredTransactions(d.importedTransactions ?? [], txs, sourceFile);
+      summary = {
+        added: res.added,
+        skippedDuplicates: res.skippedDuplicates,
+        total: res.merged.length,
+        addedIds: res.addedIds,
       };
-      const filtered = (d.snapshots ?? []).filter((s) => s.date !== entry.date);
-      const next = [...filtered, snap].sort((a, b) => a.date.localeCompare(b.date));
-      return { ...d, snapshots: next };
-    }),
+      return {
+        ...d,
+        importedTransactions: res.merged,
+        lastStatementEndingBalance:
+          endingBalance !== undefined ? endingBalance : d.lastStatementEndingBalance,
+      };
+    });
+    return summary;
+  },
 
-  deleteSnapshot: (id) =>
+  replaceLastImportBatch: (prevAddedIds, txs, sourceFile, endingBalance) => {
+    let summary = { added: 0, skippedDuplicates: 0, total: 0, addedIds: [] as string[] };
+    const prevSet = new Set(prevAddedIds);
+    commit(setState, (d) => {
+      const withoutPrev = (d.importedTransactions ?? []).filter((t) => !prevSet.has(t.id));
+      const res = mergeStoredTransactions(withoutPrev, txs, sourceFile);
+      summary = {
+        added: res.added,
+        skippedDuplicates: res.skippedDuplicates,
+        total: res.merged.length,
+        addedIds: res.addedIds,
+      };
+      return {
+        ...d,
+        importedTransactions: res.merged,
+        lastStatementEndingBalance:
+          endingBalance !== undefined ? endingBalance : d.lastStatementEndingBalance,
+      };
+    });
+    return summary;
+  },
+
+  clearImportedTransactions: () =>
     commit(setState, (d) => ({
       ...d,
-      snapshots: (d.snapshots ?? []).filter((s) => s.id !== id),
+      importedTransactions: [],
+      lastStatementEndingBalance: null,
     })),
+
+  applyLeakSavingsToScenario: (monthlySavingsInBase, cutPct) => {
+    const leakBranchId = 'sc-leak-savings';
+    let targetId = leakBranchId;
+    commit(setState, (d) => {
+      const base = d.scenarios.find((s) => s.isBase) ?? d.scenarios[0];
+      const todayIso = getTodayIso();
+      const savingsFlow: RecurringFlow = {
+        id: 'flow-leak-savings',
+        name: `Экономия на утечках (−${cutPct}%)`,
+        kind: 'income',
+        category: 'other',
+        amount: Math.max(0, Math.round(monthlySavingsInBase)),
+        currency: d.baseCurrency,
+        frequency: 'monthly',
+        dayOfMonth: 28,
+        startDate: todayIso,
+        annualGrowthPct: 0,
+        essential: false,
+        enabled: true,
+      };
+
+      const existing = d.scenarios.find((s) => s.id === leakBranchId);
+      const branchName = `Экономия −${cutPct}% утечек`;
+      let nextScenarios: Scenario[];
+
+      if (existing) {
+        nextScenarios = d.scenarios.map((s) =>
+          s.id === leakBranchId
+            ? {
+                ...s,
+                name: branchName,
+                description: `Урезание необязательных трат на ${cutPct}% (+${Math.round(monthlySavingsInBase)} ${d.baseCurrency}/мес)`,
+                overrides: {
+                  ...s.overrides,
+                  extraFlows: [
+                    ...s.overrides.extraFlows.filter((f) => f.id !== 'flow-leak-savings'),
+                    savingsFlow,
+                  ],
+                },
+              }
+            : s,
+        );
+      } else {
+        const newScenario: Scenario = {
+          id: leakBranchId,
+          name: branchName,
+          color: '#3b82f6',
+          description: `Урезание необязательных трат на ${cutPct}% (+${Math.round(monthlySavingsInBase)} ${d.baseCurrency}/мес)`,
+          isBase: false,
+          overrides: {
+            ...createDefaultOverrides(),
+            extraFlows: [savingsFlow],
+          },
+        };
+        nextScenarios = [...d.scenarios, newScenario];
+      }
+
+      targetId = leakBranchId;
+      return {
+        ...d,
+        scenarios: nextScenarios,
+        activeScenarioId: leakBranchId,
+        compareScenarioId: base.id,
+      };
+    });
+    return targetId;
+  },
 
   upsertMerchantRule: (rule) =>
     commit(setState, (d) => {
@@ -867,111 +884,6 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
       };
     }),
 
-  setUiMode: (mode) => commit(setState, (d) => ({ ...d, uiMode: mode })),
-
-  updateSimpleConfig: (patch) =>
-    commit(setState, (d) => ({
-      ...d,
-      simpleConfig: { ...d.simpleConfig, ...patch },
-    })),
-
-  resetSimpleConfig: () =>
-    commit(setState, (d) => ({
-      ...d,
-      simpleConfig: createEmptySimpleConfig(),
-    })),
-
-  syncSimpleToPro: () =>
-    commit(setState, (d) => {
-      const sc = d.simpleConfig;
-      const todayIso = getTodayIso();
-      const accounts: QuickSetupPayload['accounts'] = [];
-      if (sc.currentCash > 0) {
-        accounts.push({
-          name: d.locale === 'en' ? 'Main account' : 'Основной счёт',
-          type: 'checking',
-          currency: d.baseCurrency,
-          balance: sc.currentCash,
-          isLiquid: true,
-        });
-      }
-      if (sc.foreignStashUsd > 0 && d.baseCurrency !== 'USD') {
-        accounts.push({
-          name: d.locale === 'en' ? 'USD stash' : 'Заначка в USD',
-          type: 'savings',
-          currency: 'USD',
-          balance: sc.foreignStashUsd,
-          isLiquid: true,
-        });
-      }
-
-      const flows: QuickSetupPayload['flows'] = [];
-      if (sc.monthlyIncome > 0) {
-        flows.push({
-          name: d.locale === 'en' ? 'Monthly income' : 'Доход в месяц',
-          kind: 'income',
-          category: 'salary',
-          amount: sc.monthlyIncome,
-          currency: d.baseCurrency,
-          frequency: 'monthly',
-          dayOfMonth: 15,
-          essential: true,
-        });
-      }
-      if (sc.monthlyExpense > 0) {
-        flows.push({
-          name: d.locale === 'en' ? 'Monthly expenses' : 'Расходы в месяц',
-          kind: 'expense',
-          category: 'living',
-          amount: sc.monthlyExpense,
-          currency: d.baseCurrency,
-          frequency: 'monthly',
-          dayOfMonth: 15,
-          essential: true,
-        });
-      }
-
-      const event: QuickSetupPayload['event'] =
-        sc.purchaseAmount > 0
-          ? {
-              name: sc.purchaseName.trim() || (d.locale === 'en' ? 'Planned purchase' : 'Плановая покупка'),
-              kind: 'expense',
-              amount: sc.purchaseAmount,
-              currency: d.baseCurrency,
-              date: addMonths(todayIso, Math.max(0, sc.purchaseInMonths)),
-            }
-          : null;
-
-      const goal: QuickSetupPayload['goal'] =
-        sc.goalAmount > 0
-          ? {
-              name: sc.goalName.trim() || (d.locale === 'en' ? 'Savings goal' : 'Финансовая цель'),
-              targetAmount: sc.goalAmount,
-              currency: d.baseCurrency,
-            }
-          : null;
-
-      const built = buildDataFromQuickSetup(
-        {
-          baseCurrency: d.baseCurrency,
-          safetyBuffer: sc.safetyBuffer,
-          accounts,
-          flows,
-          event,
-          goal,
-          includeStressBranch: true,
-        },
-        d,
-        todayIso,
-      );
-
-      return {
-        ...built,
-        uiMode: 'pro',
-        simpleConfig: sc,
-      };
-    }),
-
   setHorizon: (horizon) => commit(setState, (d) => ({ ...d, horizon })),
 
   setBaseCurrency: (newBase) =>
@@ -979,21 +891,11 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
       if (d.baseCurrency === newBase) return d;
       const rebasedRates = rebaseFxRates(d.fxRates, d.baseCurrency, newBase);
       const oldToNew = rebasedRates[d.baseCurrency] || 1;
-      const sc = d.simpleConfig;
       return {
         ...d,
         baseCurrency: newBase,
         fxRates: rebasedRates,
         safetyBuffer: Math.round(d.safetyBuffer * oldToNew),
-        simpleConfig: {
-          ...sc,
-          currentCash: Math.round(sc.currentCash * oldToNew),
-          monthlyIncome: Math.round(sc.monthlyIncome * oldToNew),
-          monthlyExpense: Math.round(sc.monthlyExpense * oldToNew),
-          safetyBuffer: Math.round(sc.safetyBuffer * oldToNew),
-          purchaseAmount: Math.round(sc.purchaseAmount * oldToNew),
-          goalAmount: Math.round(sc.goalAmount * oldToNew),
-        },
         scenarios: d.scenarios.map((s) => ({
           ...s,
           overrides: {
@@ -1097,7 +999,4 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
     void savePersisted(empty);
     setState({ data: empty });
   },
-
-  applyQuickSetup: (payload) =>
-    commit(setState, (d) => buildDataFromQuickSetup(payload, d, getTodayIso())),
 }));

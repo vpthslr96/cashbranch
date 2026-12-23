@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { Camera, Check, Pencil, Plus, Trash2, Wand2, X } from 'lucide-react';
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { Account, AccountType, CurrencyCode } from '../types/finance';
 import { convertToBase } from '../engine/currency';
 import { formatMoney } from '../utils/format';
 import { InfoTip } from './InfoTip';
-import { SetupWizardModal } from './SetupWizardModal';
 
 const TYPE_LABELS: Record<AccountType, string> = {
   checking: 'Карта / расчётный',
@@ -16,10 +15,8 @@ const TYPE_LABELS: Record<AccountType, string> = {
 };
 
 export const AccountsTab: React.FC = () => {
-  const { data, addAccount, calibrateAccountBalance, updateAccount, deleteAccount, captureSnapshot } =
+  const { data, addAccount, calibrateAccountBalance, updateAccount, deleteAccount } =
     useFinanceStore();
-  const [snapToast, setSnapToast] = useState(false);
-  const [wizardOpen, setWizardOpen] = useState(false);
 
   const [calibratingId, setCalibratingId] = useState<string | null>(null);
   const [calibValue, setCalibValue] = useState('');
@@ -109,18 +106,6 @@ export const AccountsTab: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              captureSnapshot('Калибровка счетов');
-              setSnapToast(true);
-              setTimeout(() => setSnapToast(false), 2500);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-700 transition hover:bg-cyan-500/20 dark:text-cyan-300"
-          >
-            {snapToast ? <Check className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
-            {snapToast ? 'Снимок сохранён!' : 'Зафиксировать снимок'}
-          </button>
           <button
             type="button"
             onClick={() => setShowAdd((v) => !v)}
@@ -239,15 +224,7 @@ export const AccountsTab: React.FC = () => {
 
       {data.accounts.length === 0 ? (
         <div className="space-y-3 rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-          <p>Пока нет ни одного счёта. Добавьте карты или запустите пошаговую настройку.</p>
-          <button
-            type="button"
-            onClick={() => setWizardOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-          >
-            <Wand2 className="h-4 w-4" />
-            Запустить мастер быстрой настройки за 2 минуты
-          </button>
+          <p>Пока нет ни одного счёта. Нажмите «Добавить счёт», чтобы указать карты, наличные или вклады.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -501,8 +478,6 @@ export const AccountsTab: React.FC = () => {
           })}
         </div>
       )}
-
-      <SetupWizardModal open={wizardOpen} onClose={() => setWizardOpen(false)} />
     </div>
   );
 };
