@@ -169,6 +169,8 @@ export function buildDataFromQuickSetup(
   const nextData: FinanceData = {
     version: 1,
     locale: currentData.locale ?? 'ru',
+    uiMode: currentData.uiMode ?? 'simple',
+    simpleConfig: currentData.simpleConfig,
     baseCurrency: payload.baseCurrency,
     fxRates: rebasedRates,
     fxUpdatedAt: currentData.fxUpdatedAt || todayIso,

@@ -3,10 +3,12 @@ import { get, set } from 'idb-keyval';
 import {
   createDefaultOverrides,
   createDemoData,
+  createDemoSimpleConfig,
   createEmptyData,
+  createEmptySimpleConfig,
 } from '../data/demoData';
-import { fetchLiveFxRates, rebaseFxRates } from '../engine/currency';
-import { getTodayIso, parseIsoDate } from '../engine/dateUtils';
+import { convertToBase, fetchLiveFxRates, rebaseFxRates } from '../engine/currency';
+import { addMonths, getTodayIso, parseIsoDate } from '../engine/dateUtils';
 import { calculateLoanSchedule, LoanParams } from '../engine/loanMath';
 import { buildDataFromQuickSetup, QuickSetupPayload } from '../engine/quickSetup';
 import { buildSnapshotFromState } from '../engine/snapshots';
@@ -19,9 +21,12 @@ import {
   HorizonKey,
   Locale,
   OneTimeEvent,
+  RecurrenceFrequency,
   RecurringFlow,
   Scenario,
   ScenarioOverrides,
+  SimpleConfig,
+  UiMode,
 } from '../types/finance';
 
 const STORAGE_KEY = 'cashbranch_finance_v1';
@@ -32,10 +37,78 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function monthlyFactor(freq: RecurrenceFrequency): number {
+  switch (freq) {
+    case 'daily':
+      return 30.4375;
+    case 'weekly':
+      return 4.345;
+    case 'biweekly':
+      return 2.1725;
+    case 'monthly':
+      return 1;
+    case 'quarterly':
+      return 1 / 3;
+    case 'yearly':
+      return 1 / 12;
+  }
+}
+
+function deriveSimpleConfigFromLegacy(raw: FinanceData): SimpleConfig {
+  const defaults = createDemoSimpleConfig();
+  const rates = raw.fxRates ?? {};
+  let currentCash = 0;
+  let foreignStashUsd = 0;
+
+  for (const acc of raw.accounts ?? []) {
+    if (!acc.isLiquid || acc.type === 'credit') continue;
+    if (acc.currency === 'USD' && raw.baseCurrency !== 'USD') {
+      foreignStashUsd += acc.balance;
+    } else {
+      currentCash += convertToBase(acc.balance, acc.currency, raw.baseCurrency, rates, 0);
+    }
+  }
+
+  let monthlyIncome = 0;
+  let monthlyExpense = 0;
+  for (const f of raw.recurringFlows ?? []) {
+    if (!f.enabled) continue;
+    const baseAmt = convertToBase(f.amount, f.currency, raw.baseCurrency, rates, 0);
+    const monthly = baseAmt * monthlyFactor(f.frequency);
+    if (f.kind === 'income') monthlyIncome += monthly;
+    else monthlyExpense += monthly;
+  }
+
+  const firstGoal = (raw.goals ?? []).find((g) => g.enabled);
+  const hasAny = (raw.accounts?.length ?? 0) > 0 || (raw.recurringFlows?.length ?? 0) > 0;
+  if (!hasAny) {
+    return defaults;
+  }
+
+  return {
+    ...defaults,
+    currentCash: Math.round(currentCash),
+    foreignStashUsd: Math.round(foreignStashUsd),
+    monthlyIncome: Math.round(monthlyIncome),
+    monthlyExpense: Math.round(monthlyExpense),
+    safetyBuffer: Math.round(raw.safetyBuffer ?? 0),
+    goalName: firstGoal ? firstGoal.name : defaults.goalName,
+    goalAmount: firstGoal
+      ? Math.round(convertToBase(firstGoal.targetAmount, firstGoal.currency, raw.baseCurrency, rates, 0))
+      : defaults.goalAmount,
+  };
+}
+
 function normalizeFinanceData(raw: FinanceData): FinanceData {
+  const simpleConfig: SimpleConfig = raw.simpleConfig
+    ? { ...createDemoSimpleConfig(), ...raw.simpleConfig }
+    : deriveSimpleConfigFromLegacy(raw);
+
   return {
     ...raw,
     locale: raw.locale === 'en' ? 'en' : 'ru',
+    uiMode: raw.uiMode === 'pro' ? 'pro' : 'simple',
+    simpleConfig,
     goals: Array.isArray(raw.goals) ? raw.goals : [],
     snapshots: Array.isArray(raw.snapshots) ? raw.snapshots : [],
     scenarios: raw.scenarios.map((s) => ({
@@ -141,6 +214,10 @@ interface FinanceStore {
   deleteScenario: (id: string) => void;
 
   // Settings & FX
+  setUiMode: (mode: UiMode) => void;
+  updateSimpleConfig: (patch: Partial<SimpleConfig>) => void;
+  resetSimpleConfig: () => void;
+  syncSimpleToPro: () => void;
   setHorizon: (horizon: HorizonKey) => void;
   setBaseCurrency: (newBase: CurrencyCode) => void;
   setFxRate: (currency: CurrencyCode, rate: number) => void;
@@ -747,6 +824,111 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
       };
     }),
 
+  setUiMode: (mode) => commit(setState, (d) => ({ ...d, uiMode: mode })),
+
+  updateSimpleConfig: (patch) =>
+    commit(setState, (d) => ({
+      ...d,
+      simpleConfig: { ...d.simpleConfig, ...patch },
+    })),
+
+  resetSimpleConfig: () =>
+    commit(setState, (d) => ({
+      ...d,
+      simpleConfig: createEmptySimpleConfig(),
+    })),
+
+  syncSimpleToPro: () =>
+    commit(setState, (d) => {
+      const sc = d.simpleConfig;
+      const todayIso = getTodayIso();
+      const accounts: QuickSetupPayload['accounts'] = [];
+      if (sc.currentCash > 0) {
+        accounts.push({
+          name: d.locale === 'en' ? 'Main account' : 'Основной счёт',
+          type: 'checking',
+          currency: d.baseCurrency,
+          balance: sc.currentCash,
+          isLiquid: true,
+        });
+      }
+      if (sc.foreignStashUsd > 0 && d.baseCurrency !== 'USD') {
+        accounts.push({
+          name: d.locale === 'en' ? 'USD stash' : 'Заначка в USD',
+          type: 'savings',
+          currency: 'USD',
+          balance: sc.foreignStashUsd,
+          isLiquid: true,
+        });
+      }
+
+      const flows: QuickSetupPayload['flows'] = [];
+      if (sc.monthlyIncome > 0) {
+        flows.push({
+          name: d.locale === 'en' ? 'Monthly income' : 'Доход в месяц',
+          kind: 'income',
+          category: 'salary',
+          amount: sc.monthlyIncome,
+          currency: d.baseCurrency,
+          frequency: 'monthly',
+          dayOfMonth: 15,
+          essential: true,
+        });
+      }
+      if (sc.monthlyExpense > 0) {
+        flows.push({
+          name: d.locale === 'en' ? 'Monthly expenses' : 'Расходы в месяц',
+          kind: 'expense',
+          category: 'living',
+          amount: sc.monthlyExpense,
+          currency: d.baseCurrency,
+          frequency: 'monthly',
+          dayOfMonth: 15,
+          essential: true,
+        });
+      }
+
+      const event: QuickSetupPayload['event'] =
+        sc.purchaseAmount > 0
+          ? {
+              name: sc.purchaseName.trim() || (d.locale === 'en' ? 'Planned purchase' : 'Плановая покупка'),
+              kind: 'expense',
+              amount: sc.purchaseAmount,
+              currency: d.baseCurrency,
+              date: addMonths(todayIso, Math.max(0, sc.purchaseInMonths)),
+            }
+          : null;
+
+      const goal: QuickSetupPayload['goal'] =
+        sc.goalAmount > 0
+          ? {
+              name: sc.goalName.trim() || (d.locale === 'en' ? 'Savings goal' : 'Финансовая цель'),
+              targetAmount: sc.goalAmount,
+              currency: d.baseCurrency,
+            }
+          : null;
+
+      const built = buildDataFromQuickSetup(
+        {
+          baseCurrency: d.baseCurrency,
+          safetyBuffer: sc.safetyBuffer,
+          accounts,
+          flows,
+          event,
+          goal,
+          includeStressBranch: true,
+        },
+        d,
+        todayIso,
+      );
+
+      return {
+        ...built,
+        uiMode: 'pro',
+        simpleConfig: sc,
+      };
+    }),
+
   setHorizon: (horizon) => commit(setState, (d) => ({ ...d, horizon })),
 
   setBaseCurrency: (newBase) =>
@@ -754,11 +936,21 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
       if (d.baseCurrency === newBase) return d;
       const rebasedRates = rebaseFxRates(d.fxRates, d.baseCurrency, newBase);
       const oldToNew = rebasedRates[d.baseCurrency] || 1;
+      const sc = d.simpleConfig;
       return {
         ...d,
         baseCurrency: newBase,
         fxRates: rebasedRates,
         safetyBuffer: Math.round(d.safetyBuffer * oldToNew),
+        simpleConfig: {
+          ...sc,
+          currentCash: Math.round(sc.currentCash * oldToNew),
+          monthlyIncome: Math.round(sc.monthlyIncome * oldToNew),
+          monthlyExpense: Math.round(sc.monthlyExpense * oldToNew),
+          safetyBuffer: Math.round(sc.safetyBuffer * oldToNew),
+          purchaseAmount: Math.round(sc.purchaseAmount * oldToNew),
+          goalAmount: Math.round(sc.goalAmount * oldToNew),
+        },
         scenarios: d.scenarios.map((s) => ({
           ...s,
           overrides: {

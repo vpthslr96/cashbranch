@@ -17,6 +17,7 @@ import { ImportTab } from './components/ImportTab';
 import { KpiCards } from './components/KpiCards';
 import { LedgerTab } from './components/LedgerTab';
 import { SettingsTab } from './components/SettingsTab';
+import { SimpleDashboard } from './components/SimpleDashboard';
 import { SnapshotsTab } from './components/SnapshotsTab';
 import { WhatIfPanel } from './components/WhatIfPanel';
 import { convertToBase } from './engine/currency';
@@ -82,17 +83,19 @@ export function App() {
     [data.snapshots, data.baseCurrency, data.fxRates],
   );
 
+  const isPro = data.uiMode === 'pro';
+
   const activeSim = useMemo(
-    () => simulateScenario(data, activeScenario, todayIso, data.horizon),
-    [data, activeScenario, todayIso],
+    () => (isPro ? simulateScenario(data, activeScenario, todayIso, data.horizon) : null),
+    [isPro, data, activeScenario, todayIso],
   );
 
   const compareSim = useMemo(
     () =>
-      compareScenario
+      isPro && compareScenario
         ? simulateScenario(data, compareScenario, todayIso, data.horizon)
         : null,
-    [data, compareScenario, todayIso],
+    [isPro, data, compareScenario, todayIso],
   );
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode; count?: number }[] = [
@@ -153,73 +156,79 @@ export function App() {
       <Header />
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
-        <KpiCards
-          sim={activeSim}
-          baseCurrency={data.baseCurrency}
-          safetyBuffer={data.safetyBuffer}
-        />
-
-        <CashFlowChart
-          activeScenario={activeScenario}
-          activeSim={activeSim}
-          compareScenario={compareScenario}
-          compareSim={compareSim}
-          historicalPoints={historicalPoints}
-          todayIso={todayIso}
-          horizon={data.horizon}
-          onHorizonChange={setHorizon}
-          baseCurrency={data.baseCurrency}
-          safetyBuffer={data.safetyBuffer}
-          isDark={data.theme === 'dark'}
-        />
-
-        <WhatIfPanel activeScenario={activeScenario} />
-
-        {/* Navigation Tabs */}
-        <div className="border-b border-slate-200 dark:border-slate-800">
-          <nav className="-mb-px flex gap-1 overflow-x-auto pb-0.5">
-            {tabs.map((t) => {
-              const active = tab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => setTab(t.key)}
-                  className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
-                    active
-                      ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
-                      : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                  {t.count !== undefined && (
-                    <span className="rounded-full bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {t.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Active Tab Content */}
-        <section className="pb-12">
-          {tab === 'accounts' && <AccountsTab />}
-          {tab === 'flows' && <FlowsTab activeScenario={activeScenario} />}
-          {tab === 'events' && <EventsTab activeScenario={activeScenario} sim={activeSim} />}
-          {tab === 'ledger' && (
-            <LedgerTab
+        {!isPro || !activeSim ? (
+          <SimpleDashboard todayIso={todayIso} />
+        ) : (
+          <>
+            <KpiCards
               sim={activeSim}
               baseCurrency={data.baseCurrency}
               safetyBuffer={data.safetyBuffer}
             />
-          )}
-          {tab === 'snapshots' && <SnapshotsTab baseScenario={baseScenario} todayIso={todayIso} />}
-          {tab === 'import' && <ImportTab activeScenario={activeScenario} />}
-          {tab === 'settings' && <SettingsTab />}
-        </section>
+
+            <CashFlowChart
+              activeScenario={activeScenario}
+              activeSim={activeSim}
+              compareScenario={compareScenario}
+              compareSim={compareSim}
+              historicalPoints={historicalPoints}
+              todayIso={todayIso}
+              horizon={data.horizon}
+              onHorizonChange={setHorizon}
+              baseCurrency={data.baseCurrency}
+              safetyBuffer={data.safetyBuffer}
+              isDark={data.theme === 'dark'}
+            />
+
+            <WhatIfPanel activeScenario={activeScenario} />
+
+            {/* Navigation Tabs */}
+            <div className="border-b border-slate-200 dark:border-slate-800">
+              <nav className="-mb-px flex gap-1 overflow-x-auto pb-0.5">
+                {tabs.map((t) => {
+                  const active = tab === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => setTab(t.key)}
+                      className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
+                        active
+                          ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
+                          : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {t.icon}
+                      <span>{t.label}</span>
+                      {t.count !== undefined && (
+                        <span className="rounded-full bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {t.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Active Tab Content */}
+            <section className="pb-12">
+              {tab === 'accounts' && <AccountsTab />}
+              {tab === 'flows' && <FlowsTab activeScenario={activeScenario} />}
+              {tab === 'events' && <EventsTab activeScenario={activeScenario} sim={activeSim} />}
+              {tab === 'ledger' && (
+                <LedgerTab
+                  sim={activeSim}
+                  baseCurrency={data.baseCurrency}
+                  safetyBuffer={data.safetyBuffer}
+                />
+              )}
+              {tab === 'snapshots' && <SnapshotsTab baseScenario={baseScenario} todayIso={todayIso} />}
+              {tab === 'import' && <ImportTab activeScenario={activeScenario} />}
+              {tab === 'settings' && <SettingsTab />}
+            </section>
+          </>
+        )}
       </main>
     </div>
   );

@@ -1,4 +1,4 @@
-import { CurrencyCode, FinanceData, ScenarioOverrides } from '../types/finance';
+import { CurrencyCode, FinanceData, ScenarioOverrides, SimpleConfig } from '../types/finance';
 import { addDays, addMonths, getTodayIso } from '../engine/dateUtils';
 
 export const DEFAULT_CURRENCIES: CurrencyCode[] = ['BYN', 'USD', 'EUR', 'RUB', 'USDT'];
@@ -29,12 +29,46 @@ export function createDefaultOverrides(): ScenarioOverrides {
   };
 }
 
+export function createDemoSimpleConfig(): SimpleConfig {
+  return {
+    currentCash: 2500,
+    foreignStashUsd: 1000,
+    monthlyIncome: 3800,
+    monthlyExpense: 2600,
+    safetyBuffer: 3000,
+    horizonMonths: 12,
+    purchaseName: 'Отпуск / Ноутбук',
+    purchaseAmount: 4000,
+    purchaseInMonths: 4,
+    goalName: 'Крупная цель',
+    goalAmount: 15000,
+  };
+}
+
+export function createEmptySimpleConfig(): SimpleConfig {
+  return {
+    currentCash: 0,
+    foreignStashUsd: 0,
+    monthlyIncome: 0,
+    monthlyExpense: 0,
+    safetyBuffer: 0,
+    horizonMonths: 12,
+    purchaseName: '',
+    purchaseAmount: 0,
+    purchaseInMonths: 3,
+    goalName: '',
+    goalAmount: 0,
+  };
+}
+
 export function createDemoData(todayIso: string = getTodayIso()): FinanceData {
   const debtEndDate = addMonths(todayIso, 4);
 
   return {
     version: 1,
     locale: 'ru',
+    uiMode: 'simple',
+    simpleConfig: createDemoSimpleConfig(),
     baseCurrency: 'BYN',
     fxRates: { ...DEFAULT_FX_BYN },
     fxUpdatedAt: todayIso,
@@ -310,6 +344,8 @@ export function createEmptyData(baseCurrency: CurrencyCode = 'BYN'): FinanceData
   return {
     version: 1,
     locale: 'ru',
+    uiMode: 'simple',
+    simpleConfig: createEmptySimpleConfig(),
     baseCurrency,
     fxRates: baseRates,
     fxUpdatedAt: todayIso,
