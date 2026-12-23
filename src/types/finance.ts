@@ -142,11 +142,13 @@ export type SpendCategory =
   | 'groceries'
   | 'health'
   | 'transport'
+  | 'personal_home'
   | 'dining'
   | 'taxi'
   | 'marketplaces'
   | 'subscriptions'
   | 'entertainment'
+  | 'cash_transfers'
   | 'uncategorized';
 
 export interface MerchantRule {

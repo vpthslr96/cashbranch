@@ -94,4 +94,48 @@ describe('spendAudit engine', () => {
     expect(feb.tierTotals.cuttable).toBe(100);
     expect(feb.tierTotals.uncategorized).toBe(50);
   });
+
+  it('classifies Belarus ATM/card transfers and personal_home merchants cleanly', () => {
+    const txs: RawTransaction[] = [
+      {
+        id: 'b1',
+        date: '2026-12-14',
+        description: '20261211 MINSK Получение денег в банкомате RECATMALF HO272 IBA',
+        amount: -150,
+        currency: 'BYN',
+      },
+      {
+        id: 'b2',
+        date: '2026-12-15',
+        description: '20261214 ONLINE SERVICE Popolnenie karti 34468211',
+        amount: -100,
+        currency: 'BYN',
+      },
+      {
+        id: 'b3',
+        date: '2026-12-16',
+        description: '20261214 MINSK Покупка товара / получение услуг SHOP "MATERIK"',
+        amount: -43.36,
+        currency: 'BYN',
+      },
+      {
+        id: 'b4',
+        date: '2026-12-17',
+        description: '20261215 MINSK Покупка товара / получение услуг LOFT STOLOVAYA',
+        amount: -6,
+        currency: 'BYN',
+      },
+    ];
+
+    const cls1 = classifyExpense(txs[0], []);
+    const cls2 = classifyExpense(txs[1], []);
+    const cls3 = classifyExpense(txs[2], []);
+    const cls4 = classifyExpense(txs[3], []);
+
+    expect(cls1.category).toBe('cash_transfers');
+    expect(cls2.category).toBe('cash_transfers');
+    expect(cls3.category).toBe('personal_home');
+    expect(cls4.category).toBe('dining');
+    expect(cls4.cleanMerchant).toBe('loft stolovaya');
+  });
 });

@@ -247,4 +247,33 @@ describe('statementParser', () => {
     expect(txs[1].description).toContain('SANTA-104');
     expect(txs[1].amount).toBe(-45.6);
   });
+
+  it('parses ragged Tabula CSV with embedded CR headers, mid-file 9-col pages, continuation rows, and preamble ending balance', () => {
+    const csv = [
+      '"Клиент",ТЕСТОВЫЙ КЛИЕНТ',
+      '"Баланс на конец\rпериода",557.38 BYN',
+      '"Дата",Примечание,"Сумма в\rвалюте\rсчета","Сумма в\rвалюте\rоперации"',
+      '23.12.2026,20261221 MINSK Покупка товара / получение услуг LOFT STOLOVAYA,-6 BYN,-6 BYN',
+      '"",,,,,,,Сумма в,Сумма в',
+      '"Дата",,,,Примечание,,,валюте,валюте',
+      '"",,,,,,,счета,операции',
+      '02.12.2026,20261128 GOROD,,MINSK,Покупка товара / получение услуг,BAR-KALYaNNAYa,,-40 BYN,-40 BYN',
+      '"",MYaTA SPO,,,,,,,',
+      '04.12.2026,"Зачисление Заработная плата за месяц Ноябрь, 2026","1756.22\rBYN",1756.22 BYN',
+    ].join('\n');
+
+    const preview = detectCsvStructure(csv, 'utf-8');
+    expect(preview.delimiter).toBe(',');
+    expect(preview.headerRowIndex).toBe(2);
+    expect(preview.preambleEndingBalance).toEqual({ amount: 557.38, currency: 'BYN' });
+
+    const txs = extractTransactionsFromCsv(preview, preview.mapping, 'BYN');
+    expect(txs).toHaveLength(3);
+    expect(txs[0].amount).toBe(-6);
+    expect(txs[0].currency).toBe('BYN');
+    expect(txs[1].amount).toBe(-40);
+    expect(txs[1].description).toContain('BAR-KALYaNNAYa');
+    expect(txs[1].description).toContain('MYaTA SPO');
+    expect(txs[2].amount).toBe(1756.22);
+  });
 });

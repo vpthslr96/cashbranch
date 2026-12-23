@@ -43,6 +43,11 @@ export interface ParsedCsvPreview {
   headers: string[];
   rows: string[][];
   mapping: CsvColumnMapping;
+  preambleEndingBalance?: {
+    amount: number;
+    currency: CurrencyCode;
+    date?: string;
+  };
 }
 
 export function decodeFileBuffer(buffer: ArrayBuffer): {
@@ -174,35 +179,42 @@ function splitCsvLines(text: string, delimiter: string): string[][] {
         i++;
       } else if (ch === '"') {
         inQuotes = false;
+      } else if (ch === '\r' && next === '\n') {
+        cell += ' ';
+        i++;
+      } else if (ch === '\r' || ch === '\n') {
+        cell += ' ';
       } else {
         cell += ch;
       }
       continue;
     }
 
+    const pushCell = () => {
+      row.push(cell.replace(/\s+/g, ' ').trim());
+      cell = '';
+    };
+
     if (ch === '"') {
       inQuotes = true;
     } else if (ch === delimiter) {
-      row.push(cell.trim());
-      cell = '';
+      pushCell();
     } else if (ch === '\r' && next === '\n') {
-      row.push(cell.trim());
+      pushCell();
       if (row.some((c) => c.length > 0)) rows.push(row);
       row = [];
-      cell = '';
       i++;
     } else if (ch === '\n' || ch === '\r') {
-      row.push(cell.trim());
+      pushCell();
       if (row.some((c) => c.length > 0)) rows.push(row);
       row = [];
-      cell = '';
     } else {
       cell += ch;
     }
   }
 
   if (cell.length > 0 || row.length > 0) {
-    row.push(cell.trim());
+    row.push(cell.replace(/\s+/g, ' ').trim());
     if (row.some((c) => c.length > 0)) rows.push(row);
   }
 
@@ -210,22 +222,18 @@ function splitCsvLines(text: string, delimiter: string): string[][] {
 }
 
 function detectDelimiter(text: string): string {
-  const sampleLines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0)
-    .slice(0, 20);
-
+  const sampleText = text.slice(0, 6000);
   const candidates = [';', ',', '\t'];
   let bestDelim = ';';
   let bestScore = -1;
 
   for (const delim of candidates) {
-    const counts = sampleLines.map((l) => splitCsvLines(l, delim)[0]?.length ?? 1);
-    const multiColLines = counts.filter((c) => c >= 3);
-    if (multiColLines.length === 0) continue;
-    const avg = multiColLines.reduce((a, b) => a + b, 0) / multiColLines.length;
-    const score = multiColLines.length * avg;
+    const parsed = splitCsvLines(sampleText, delim).slice(0, 35);
+    const multiColRows = parsed.filter((r) => r.length >= 2);
+    if (multiColRows.length === 0) continue;
+    const avg =
+      multiColRows.reduce((a, r) => a + r.length, 0) / multiColRows.length;
+    const score = multiColRows.length * avg;
     if (score > bestScore) {
       bestScore = score;
       bestDelim = delim;
@@ -239,6 +247,8 @@ const HEADER_KEYWORDS = [
   'дата',
   'date',
   'описание',
+  'примечан',
+  'содержан',
   'операц',
   'назначение',
   'детали',
@@ -482,6 +492,34 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
   };
 }
 
+function extractPreambleEndingBalance(
+  preambleRows: string[][],
+): ParsedCsvPreview['preambleEndingBalance'] | undefined {
+  let fallback: ParsedCsvPreview['preambleEndingBalance'] | undefined;
+  for (const r of preambleRows) {
+    const joined = r.join(' ');
+    const isEndBal = /(баланс на конец|исходящий остаток|ending balance)/i.test(joined);
+    const isAvailBal = /(доступный остаток|available balance)/i.test(joined);
+    if (!isEndBal && !isAvailBal) continue;
+
+    for (let i = 0; i < r.length; i++) {
+      const cell = r[i].trim();
+      if (!cell || /(остаток|баланс|balance)/i.test(cell)) continue;
+      const amt = parseFlexibleAmount(cell);
+      if (amt !== null) {
+        const curMatch = cell.match(/\b(BYN|USD|EUR|RUB|RUR|USDT|Br)\b/i);
+        const entry = {
+          amount: amt,
+          currency: normalizeCurrencyCode(curMatch?.[1], 'BYN'),
+        };
+        if (isEndBal) return entry;
+        if (!fallback) fallback = entry;
+      }
+    }
+  }
+  return fallback;
+}
+
 export function detectTabularStructure(
   allRows: string[][],
   meta?: {
@@ -518,6 +556,8 @@ export function detectTabularStructure(
       : Array.from({ length: maxCols }, (_, i) => `Кол. ${i + 1}`);
   const rows = headerRowIndex >= 0 ? allRows.slice(headerRowIndex + 1) : allRows;
   const mapping = guessMapping(headers, rows);
+  const preambleEndingBalance =
+    headerRowIndex > 0 ? extractPreambleEndingBalance(allRows.slice(0, headerRowIndex)) : undefined;
 
   return {
     encoding: meta?.encoding ?? 'utf-8',
@@ -528,6 +568,7 @@ export function detectTabularStructure(
     headers,
     rows,
     mapping,
+    preambleEndingBalance,
   };
 }
 
@@ -556,31 +597,96 @@ function normalizeCurrencyCode(raw: string | undefined, fallback: CurrencyCode):
 const TYPE_INCOME_RE = /(зачисл|приход|пополн|кредит|credit|\bcr\b|^c$|^\+$)/i;
 const TYPE_EXPENSE_RE = /(списан|расход|оплат|покуп|дебет|debit|\bdb\b|^d$|^-$)/i;
 
+function isRepeatedHeaderOrSubheader(row: string[]): boolean {
+  if (scoreHeaderRow(row) >= 2) return true;
+  const joined = row.join(' ').trim().toLowerCase();
+  if (!joined) return true;
+  if (
+    /^(дата|примечание|сумма в|валюте|счета|операции|\s)+$/i.test(joined) &&
+    /(дата|примечание|сумма|валюте|счета|операции)/i.test(joined)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function extractTransactionsFromCsv(
   preview: ParsedCsvPreview,
   mapping: CsvColumnMapping,
   fallbackCurrency: CurrencyCode,
 ): RawTransaction[] {
+  // First stitch Tabula continuation rows (rows with empty dateCol that aren't repeated page headers)
+  const stitchedRows: string[][] = [];
+  for (const rawRow of preview.rows) {
+    if (isRepeatedHeaderOrSubheader(rawRow)) continue;
+    const dateCell = (rawRow[mapping.dateCol] ?? '').trim();
+    const parsedDate = parseFlexibleDate(dateCell);
+    if (parsedDate) {
+      stitchedRows.push([...rawRow]);
+    } else if (stitchedRows.length > 0) {
+      const extraText = rawRow
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0 && parseFlexibleAmount(c) === null)
+        .join(' ');
+      if (extraText) {
+        const prev = stitchedRows[stitchedRows.length - 1];
+        prev[mapping.descriptionCol] = [prev[mapping.descriptionCol] ?? '', extraText]
+          .filter(Boolean)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+    }
+  }
+
   const result: RawTransaction[] = [];
 
   // Check if amountCol contains any explicit negative values across the dataset
   const amountColHasNegative =
     mapping.amountCol !== null &&
-    preview.rows.some((r) => {
+    stitchedRows.some((r) => {
       const val = parseFlexibleAmount(r[mapping.amountCol!] ?? '');
       return val !== null && val < 0;
     });
 
-  preview.rows.forEach((row, idx) => {
+  stitchedRows.forEach((row, idx) => {
     const dateRaw = row[mapping.dateCol] ?? '';
     const date = parseFlexibleDate(dateRaw);
     if (!date) return;
 
-    const description = (row[mapping.descriptionCol] ?? '').trim() || 'Операция без описания';
-
     let amount: number | null = null;
+    let resolvedAmountIdx: number | null = mapping.amountCol;
+    let amountCellText = '';
+
     if (mapping.amountCol !== null) {
-      amount = parseFlexibleAmount(row[mapping.amountCol] ?? '');
+      const directCell = (row[mapping.amountCol] ?? '').trim();
+      const directVal = parseFlexibleAmount(directCell);
+      if (directVal !== null && directVal !== 0) {
+        amount = directVal;
+        amountCellText = directCell;
+      } else if (row.length > preview.headers.length) {
+        // Handle ragged Tabula rows where extra empty/split columns shifted amount cells rightwards
+        const trailingAmountIndices: number[] = [];
+        for (let c = mapping.dateCol + 1; c < row.length; c++) {
+          const cell = (row[c] ?? '').trim();
+          if (!cell || parseFlexibleDate(cell) !== null) continue;
+          const val = parseFlexibleAmount(cell);
+          if (val !== null && val !== 0) {
+            trailingAmountIndices.push(c);
+          }
+        }
+        if (trailingAmountIndices.length > 0) {
+          // If there are 2 trailing amounts (account currency + operation currency), pick account currency (second-to-last)
+          const chosenIdx =
+            trailingAmountIndices.length >= 2
+              ? trailingAmountIndices[trailingAmountIndices.length - 2]
+              : trailingAmountIndices[trailingAmountIndices.length - 1];
+          resolvedAmountIdx = chosenIdx;
+          amountCellText = (row[chosenIdx] ?? '').trim();
+          amount = parseFlexibleAmount(amountCellText);
+        }
+      }
+
       if (amount !== null && amount > 0) {
         if (mapping.typeCol !== null) {
           const typeVal = (row[mapping.typeCol] ?? '').trim();
@@ -590,9 +696,10 @@ export function extractTransactionsFromCsv(
             amount = Math.abs(amount);
           }
         } else if (!amountColHasNegative) {
-          if (INCOME_HINT_RE.test(description)) {
+          const rowDesc = (row[mapping.descriptionCol] ?? '').trim();
+          if (INCOME_HINT_RE.test(rowDesc)) {
             amount = Math.abs(amount);
-          } else if (EXPENSE_HINT_RE.test(description)) {
+          } else if (EXPENSE_HINT_RE.test(rowDesc)) {
             amount = -Math.abs(amount);
           } else {
             amount = -Math.abs(amount);
@@ -606,17 +713,41 @@ export function extractTransactionsFromCsv(
         mapping.creditCol !== null ? parseFlexibleAmount(row[mapping.creditCol] ?? '') : null;
       if (credit !== null && credit !== 0) {
         amount = Math.abs(credit);
+        amountCellText = row[mapping.creditCol!] ?? '';
       } else if (debit !== null && debit !== 0) {
         amount = -Math.abs(debit);
+        amountCellText = row[mapping.debitCol!] ?? '';
       }
     }
 
     if (amount === null || amount === 0) return;
 
-    const currency =
-      mapping.currencyCol !== null
-        ? normalizeCurrencyCode(row[mapping.currencyCol], fallbackCurrency)
-        : fallbackCurrency;
+    let description = (row[mapping.descriptionCol] ?? '').trim();
+    if (
+      row.length > preview.headers.length &&
+      resolvedAmountIdx !== null &&
+      resolvedAmountIdx > mapping.dateCol + 1
+    ) {
+      const spanned = row
+        .slice(mapping.dateCol + 1, resolvedAmountIdx)
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0)
+        .join(' ');
+      if (spanned.length > description.length) {
+        description = spanned;
+      }
+    }
+    if (!description) description = 'Операция без описания';
+
+    let currency: CurrencyCode = fallbackCurrency;
+    if (mapping.currencyCol !== null) {
+      currency = normalizeCurrencyCode(row[mapping.currencyCol], fallbackCurrency);
+    } else if (amountCellText) {
+      const cellCur = amountCellText.match(/\b(BYN|USD|EUR|RUB|RUR|USDT|Br)\b/i);
+      if (cellCur) {
+        currency = normalizeCurrencyCode(cellCur[1], fallbackCurrency);
+      }
+    }
 
     const balanceAfter =
       mapping.balanceCol !== null

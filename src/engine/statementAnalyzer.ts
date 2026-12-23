@@ -61,8 +61,13 @@ export interface StatementAnalysis {
 }
 
 const BOILERPLATE_PATTERNS: RegExp[] = [
+  /^\d{8}\s*/g,
   /(?<![\p{L}\p{N}])оплата\s+товаров\s+и\s+услуг(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])оплата\s+товаров\/услуг(?![\p{L}\p{N}])/giu,
+  /покупка\s*товара\s*\/\s*получение\s*услуг/giu,
+  /поступление\s+средств/giu,
+  /[cс]писание\s+перевода[\\/]выплата/giu,
+  /(?<![\p{L}\p{N}])online\s+service(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])безналичная\s+оплата(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])оплата\s+по\s+карте(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])операция\s+по\s+карте(?![\p{L}\p{N}])/giu,
@@ -83,8 +88,13 @@ const BOILERPLATE_PATTERNS: RegExp[] = [
   /(?<![\p{L}\p{N}])категория(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])(card\s+payment|retail\s+purchase|pos\s+purchase|purchase)(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])mcc\s*\d{4}(?![\p{L}\p{N}])/giu,
-  /(?<![\p{L}\p{N}])(minsk|blr|belarus|минск|беларусь)(?![\p{L}\p{N}])/giu,
+  /(?<![\p{L}\p{N}])(gorod\s*minsk|g\.\s*minsk|minskiy\s*r-n|mn\s*fanipol|fanipol|mountain\s*view|minsk|blr|belarus|минск|беларусь)(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])согл\.?\s*дог\.?.*$/giu,
+  /(?<![\p{L}\p{N}])плпр\s*no\s*\d+.*$/giu,
+  /(?<![\p{L}\p{N}])список\s*no\s*\d+.*$/giu,
+  /(?<![\p{L}\p{N}])на\s+основании\s+эл\.\s*с\s*ооб\s*щ\.?.*$/giu,
+  /(?<![\p{L}\p{N}])эл\.\s*с\s*ооб\s*щ\.?.*$/giu,
+  /(?<![\p{L}\p{N}])через\s+ак(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])(январ[ья]|феврал[ья]|март[а]?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья])(?![\p{L}\p{N}])/giu,
   /(?<![\p{L}\p{N}])20\d{2}(?![\p{L}\p{N}])/giu,
 ];
@@ -126,7 +136,7 @@ function toDisplayTitle(raw: string): string {
 }
 
 const INTERNAL_TRANSFER_RE =
-  /(перевод между счетами|между своими|own account|перевод на копилку|пополнение с карты|перевод со счёта|transfer between)/i;
+  /(перевод между счетами|между своими|own account|перевод на копилку|пополнение с карты|перевод со счёта|transfer between|в\s+рамках\s+одного\s+фл)/i;
 
 export function isInternalTransfer(description: string): boolean {
   return INTERNAL_TRANSFER_RE.test(description);
@@ -150,7 +160,7 @@ export function guessCategory(
   if (/(аренд|rent|жкх|коммунал|ерип|электро|водоканал|мингаз|вода|интернет|белтелеком|мтс|а1|life|связь|жиль|квартплат)/i.test(low)) {
     return { category: 'housing', essential: true };
   }
-  if (/(кредит|рассроч|халва|черепаха|ипотек|овердрафт|loan|mortgage|долг)/i.test(low)) {
+  if (/(кредит|рассроч|халва|черепаха|ипотек|овердрафт|loan|mortgage|долг|погашени[яе]\s+кредита)/i.test(low)) {
     return { category: 'debt', essential: true };
   }
   if (
@@ -199,6 +209,7 @@ export function analyzeStatement(
   existingFlows: RecurringFlow[],
   baseCurrency: CurrencyCode,
   fxRates: Record<string, number>,
+  fallbackEndingBalance?: { amount: number; currency: CurrencyCode; date?: string } | null,
 ): StatementAnalysis {
   if (rawTransactions.length === 0) {
     return {
@@ -257,6 +268,13 @@ export function analyzeStatement(
         break;
       }
     }
+  }
+  if (!detectedEndingBalance && fallbackEndingBalance) {
+    detectedEndingBalance = {
+      amount: fallbackEndingBalance.amount,
+      currency: fallbackEndingBalance.currency,
+      date: fallbackEndingBalance.date ?? dateTo,
+    };
   }
 
   let totalIncome = 0;

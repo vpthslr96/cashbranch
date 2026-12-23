@@ -45,6 +45,12 @@ export const SPEND_CATEGORIES: SpendCategoryMeta[] = [
     barColor: 'bg-sky-500',
   },
   {
+    id: 'personal_home',
+    label: 'Дом, уход и питомцы',
+    defaultTier: 'essential_flex',
+    barColor: 'bg-cyan-500',
+  },
+  {
     id: 'dining',
     label: 'Кафе, кофе и доставка еды',
     defaultTier: 'cuttable',
@@ -68,6 +74,12 @@ export const SPEND_CATEGORIES: SpendCategoryMeta[] = [
     label: 'Развлечения и досуг',
     defaultTier: 'cuttable',
     barColor: 'bg-orange-500',
+  },
+  {
+    id: 'cash_transfers',
+    label: 'Наличные и переводы',
+    defaultTier: 'cuttable',
+    barColor: 'bg-rose-400',
   },
   {
     id: 'uncategorized',
@@ -136,11 +148,11 @@ const BUILTIN_PATTERNS: { category: SpendCategory; re: RegExp }[] = [
   },
   {
     category: 'debt',
-    re: /(кредит|рассроч|халва|черепаха|ипотек|овердрафт|loan|долг)/i,
+    re: /(кредит|рассроч|халва|черепаха|ипотек|овердрафт|loan|долг|погашени[яе]\s+кредита)/i,
   },
   {
     category: 'telecom',
-    re: /(^|\s)(a1|а1|мтс|mts|life)(\s|$)|(белтелеком|byfly|интернет|связь)/i,
+    re: /(^|\s)(a1|а1|мтс|mts|life)(\s|$)|(белтелеком|byfly|интернет|связь|\bmts\b)/i,
   },
   {
     category: 'taxi',
@@ -152,27 +164,35 @@ const BUILTIN_PATTERNS: { category: SpendCategory; re: RegExp }[] = [
   },
   {
     category: 'subscriptions',
-    re: /(netflix|spotify|youtube|яндекс плюс|кинопоиск|apple\.com|icloud|google|chatgpt|openai|cursor|claude|telegram|подписк|subscription|ivi|okko)/i,
+    re: /(netflix|spotify|youtube|яндекс плюс|кинопоиск|apple\.com|icloud|google\s+one|google|chatgpt|openai|cursor|claude|telegram|подписк|subscription|ivi|okko)/i,
+  },
+  {
+    category: 'cash_transfers',
+    re: /(получение денег в банкомате|recatmalf|банкомат|\batm\b|popolnenie\s+karti|popolnenie\s+scheta|p2p\s+transfer|перевод\s+ме\s*жду\s+счетами)/i,
+  },
+  {
+    category: 'personal_home',
+    re: /(materik|fix\s+price|zolotoe\s+yabloko|barbershop|topgun|garfield|neden|остров чистоты|kiosk)/i,
   },
   {
     category: 'dining',
-    re: /(кофейн|coffee|кафе|cafe|ресторан|kfc|burger|mak|макдональдс|додо|пицц|sushi|суши|яндекс еда|delivio|wolt|пекарн|булочн|шаурм|бар|паб|varka|paragraph|surf)/i,
+    re: /(кофейн|coffee|кафе|cafe|ресторан|restoran|kfc|burger|mak\.by|макдональдс|додо|dodo\s+pizza|пицц|sushi|суши|яндекс еда|delivio|wolt|пекарн|булочн|шаурм|бар|паб|varka|paragraph|surf|stolovaya|siba-cafe|cofix|hotfix|kafe|gril-kebab|samsa|art\s+food|bar-kalyannaya|kalyannaya|myata|shishka|lounge|fast-fud|\bfork\b|sem\s+pyatnits|evanik\s+plyus|al'fagruppstolitsa|\btp\s*n\s*6\b)/i,
   },
   {
     category: 'groceries',
-    re: /(евроопт|evroopt|санта|santa|гиппо|корона|соседи|green|грин|алми|виталюр|грошык|хит|светофор|маяк|белмаркет|доброном|копеечка)/i,
+    re: /(евроопт|evroopt|euroopt|санта|santa|гиппо|gippo|корона|соседи|sosedi|green|грин|алми|almi|виталюр|грошык|хит|светофор|маяк|белмаркет|belmarket|доброном|копеечка|produkty|universam|sukhofrukty|mir\s+vody|krendelki|vaeltorg|chp\s+red|isfara|\bshop\b)/i,
   },
   {
     category: 'health',
-    re: /(аптек|apteka|остров чистоты|медцентр|лодэ|нордин|синэво|инвитро|стоматолог|поликлиник|врач|клиник)/i,
+    re: /(аптек|apteka|медцентр|лодэ|нордин|синэво|инвитро|стоматолог|поликлиник|врач|клиник)/i,
   },
   {
     category: 'transport',
-    re: /(белнефтехим|а-100|а100|лукойл|газпромнефт|азс|топлив|бензин|метро|минсктранс|бжд|автомойк|шиномонтаж|\bсто\b|парковк)/i,
+    re: /(белнефтехим|а-100|а100|лукойл|газпромнефт|азс|топлив|бензин|метро|st\.?\s*metro|stantsiya\s+metro|metro|минсктранс|бжд|автомойк|шиномонтаж|\bсто\b|парковк)/i,
   },
   {
     category: 'entertainment',
-    re: /(кино|cinema|silver screen|mooon|билет|ticket|afisha|боулинг|фитнес|тренаж|спортзал|steam|playstation|xbox)/i,
+    re: /(кино|cinema|silver screen|mooon|билет|ticket|afisha|24afisha|боулинг|фитнес|тренаж|спортзал|steam|playstation|xbox)/i,
   },
 ];
 

@@ -148,8 +148,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         data.recurringFlows,
         data.baseCurrency,
         data.fxRates,
+        csvPreview?.preambleEndingBalance,
       ),
-    [transactions, data.recurringFlows, data.baseCurrency, data.fxRates],
+    [transactions, data.recurringFlows, data.baseCurrency, data.fxRates, csvPreview?.preambleEndingBalance],
   );
 
   const merchantRules = data.merchantRules ?? [];
