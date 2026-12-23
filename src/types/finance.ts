@@ -133,6 +133,30 @@ export type UiMode = 'simple' | 'pro';
 
 export type SimpleHorizonMonths = 6 | 12 | 24 | 60;
 
+export type SpendTier = 'fixed' | 'essential_flex' | 'cuttable' | 'uncategorized';
+
+export type SpendCategory =
+  | 'housing'
+  | 'debt'
+  | 'telecom'
+  | 'groceries'
+  | 'health'
+  | 'transport'
+  | 'dining'
+  | 'taxi'
+  | 'marketplaces'
+  | 'subscriptions'
+  | 'entertainment'
+  | 'uncategorized';
+
+export interface MerchantRule {
+  id: string;
+  pattern: string;
+  category: SpendCategory;
+  tier: SpendTier;
+  label?: string;
+}
+
 export interface SimpleConfig {
   currentCash: number;
   foreignStashUsd: number;
@@ -162,6 +186,7 @@ export interface FinanceData {
   oneTimeEvents: OneTimeEvent[];
   goals: FinancialGoal[];
   snapshots: BalanceSnapshot[];
+  merchantRules: MerchantRule[];
   scenarios: Scenario[];
   activeScenarioId: string;
   compareScenarioId: string | null;

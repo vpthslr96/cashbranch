@@ -8,6 +8,7 @@ export interface RawTransaction {
   description: string;
   merchantRaw?: string;
   operationType?: string;
+  mcc?: string;
   /** > 0 for income, < 0 for expense */
   amount: number;
   currency: CurrencyCode;
@@ -27,13 +28,17 @@ export interface CsvColumnMapping {
   amountCol: number | null;
   debitCol: number | null;
   creditCol: number | null;
+  typeCol: number | null;
   currencyCol: number | null;
   balanceCol: number | null;
+  mccCol: number | null;
 }
 
 export interface ParsedCsvPreview {
   encoding: 'utf-8' | 'windows-1251';
   delimiter: string;
+  sourceFormat?: 'csv' | 'excel';
+  allRows?: string[][];
   headerRowIndex: number;
   headers: string[];
   rows: string[][];
@@ -62,6 +67,17 @@ export function decodeFileBuffer(buffer: ArrayBuffer): {
 export function parseFlexibleDate(raw: string): string | null {
   const cleaned = raw.trim();
   if (!cleaned) return null;
+
+  // Excel serial date number (e.g. 45321 or 45321.5)
+  if (/^\d{5}(?:\.\d+)?$/.test(cleaned)) {
+    const serial = Number(cleaned);
+    if (serial >= 35000 && serial <= 65000) {
+      const wholeDays = Math.floor(serial);
+      const utcMs = Date.UTC(1899, 11, 30) + wholeDays * 86_400_000;
+      const dt = new Date(utcMs);
+      return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+    }
+  }
 
   // YYYY-MM-DD (optionally followed by time)
   const isoMatch = cleaned.match(/^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})(?:[T\s].*)?$/);
@@ -237,11 +253,15 @@ const HEADER_KEYWORDS = [
   'зачисление',
   'расход',
   'приход',
+  'тип',
+  'направлен',
   'валюта',
   'currency',
   'остаток',
   'баланс',
   'balance',
+  'mcc',
+  'мсс',
 ];
 
 function scoreHeaderRow(cells: string[]): number {
@@ -279,22 +299,48 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
   if (dateCol === null) dateCol = 0;
 
   let descriptionCol = findCol(
-    ['описание', 'назначение', 'операц', 'детали', 'контрагент', 'description', 'merchant', 'memo'],
+    [
+      'описание',
+      'назначение',
+      'детали',
+      'контрагент',
+      'мерчант',
+      'торгов',
+      'место',
+      'description',
+      'merchant',
+      'memo',
+      'операц',
+    ],
     [dateCol],
   );
   if (descriptionCol === null) {
     descriptionCol = Math.min(1, Math.max(0, headers.length - 1));
   }
 
-  const debitCol = findCol(['дебет', 'списание', 'расход', 'debit', 'outflow'], [dateCol, descriptionCol]);
-  const creditCol = findCol(['кредит', 'зачисление', 'приход', 'credit', 'inflow'], [dateCol, descriptionCol]);
+  const debitCol = findCol(
+    ['дебет', 'списание', 'расход', 'debit', 'outflow'],
+    [dateCol, descriptionCol],
+  );
+  const creditCol = findCol(
+    ['кредит', 'зачисление', 'приход', 'credit', 'inflow'],
+    [dateCol, descriptionCol],
+  );
   const amountCol =
     debitCol !== null && creditCol !== null
       ? null
       : findCol(['сумма', 'amount', 'итого', 'sum'], [dateCol, descriptionCol]);
 
+  const typeCol = findCol(
+    ['тип', 'направлен', 'вид операц', 'дт/кт', 'd/c', 'type', 'direction'],
+    [dateCol, descriptionCol],
+  );
   const currencyCol = findCol(['валюта', 'currency', 'вал'], [dateCol, descriptionCol]);
-  const balanceCol = findCol(['остаток', 'баланс', 'balance', 'исходящ'], [dateCol, descriptionCol]);
+  const balanceCol = findCol(
+    ['остаток', 'баланс', 'balance', 'исходящ'],
+    [dateCol, descriptionCol],
+  );
+  const mccCol = findCol(['mcc', 'мсс'], [dateCol, descriptionCol]);
 
   return {
     dateCol,
@@ -302,8 +348,55 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
     amountCol,
     debitCol,
     creditCol,
+    typeCol,
     currencyCol,
     balanceCol,
+    mccCol,
+  };
+}
+
+export function detectTabularStructure(
+  allRows: string[][],
+  meta?: {
+    encoding?: 'utf-8' | 'windows-1251';
+    delimiter?: string;
+    sourceFormat?: 'csv' | 'excel';
+    forcedHeaderRowIndex?: number;
+  },
+): ParsedCsvPreview {
+  let headerRowIndex = 0;
+  if (
+    meta?.forcedHeaderRowIndex !== undefined &&
+    meta.forcedHeaderRowIndex >= 0 &&
+    meta.forcedHeaderRowIndex < allRows.length
+  ) {
+    headerRowIndex = meta.forcedHeaderRowIndex;
+  } else {
+    let bestScore = -1;
+    const scanLimit = Math.min(40, allRows.length);
+
+    for (let i = 0; i < scanLimit; i++) {
+      const score = scoreHeaderRow(allRows[i]);
+      if (score > bestScore && allRows[i].length >= 2) {
+        bestScore = score;
+        headerRowIndex = i;
+      }
+    }
+  }
+
+  const headers = allRows[headerRowIndex] ?? [];
+  const rows = allRows.slice(headerRowIndex + 1);
+  const mapping = guessMapping(headers, rows);
+
+  return {
+    encoding: meta?.encoding ?? 'utf-8',
+    delimiter: meta?.delimiter ?? ';',
+    sourceFormat: meta?.sourceFormat ?? 'csv',
+    allRows,
+    headerRowIndex,
+    headers,
+    rows,
+    mapping,
   };
 }
 
@@ -313,31 +406,11 @@ export function detectCsvStructure(
 ): ParsedCsvPreview {
   const delimiter = detectDelimiter(text);
   const allRows = splitCsvLines(text, delimiter);
-
-  let headerRowIndex = 0;
-  let bestScore = -1;
-  const scanLimit = Math.min(15, allRows.length);
-
-  for (let i = 0; i < scanLimit; i++) {
-    const score = scoreHeaderRow(allRows[i]);
-    if (score > bestScore && allRows[i].length >= 2) {
-      bestScore = score;
-      headerRowIndex = i;
-    }
-  }
-
-  const headers = allRows[headerRowIndex] ?? [];
-  const rows = allRows.slice(headerRowIndex + 1);
-  const mapping = guessMapping(headers, rows);
-
-  return {
+  return detectTabularStructure(allRows, {
     encoding,
     delimiter,
-    headerRowIndex,
-    headers,
-    rows,
-    mapping,
-  };
+    sourceFormat: 'csv',
+  });
 }
 
 function normalizeCurrencyCode(raw: string | undefined, fallback: CurrencyCode): CurrencyCode {
@@ -349,12 +422,23 @@ function normalizeCurrencyCode(raw: string | undefined, fallback: CurrencyCode):
   return fallback;
 }
 
+const TYPE_INCOME_RE = /(зачисл|приход|пополн|кредит|credit|\bcr\b|^c$|^\+$)/i;
+const TYPE_EXPENSE_RE = /(списан|расход|оплат|покуп|дебет|debit|\bdb\b|^d$|^-$)/i;
+
 export function extractTransactionsFromCsv(
   preview: ParsedCsvPreview,
   mapping: CsvColumnMapping,
   fallbackCurrency: CurrencyCode,
 ): RawTransaction[] {
   const result: RawTransaction[] = [];
+
+  // Check if amountCol contains any explicit negative values across the dataset
+  const amountColHasNegative =
+    mapping.amountCol !== null &&
+    preview.rows.some((r) => {
+      const val = parseFlexibleAmount(r[mapping.amountCol!] ?? '');
+      return val !== null && val < 0;
+    });
 
   preview.rows.forEach((row, idx) => {
     const dateRaw = row[mapping.dateCol] ?? '';
@@ -366,8 +450,27 @@ export function extractTransactionsFromCsv(
     let amount: number | null = null;
     if (mapping.amountCol !== null) {
       amount = parseFlexibleAmount(row[mapping.amountCol] ?? '');
+      if (amount !== null && amount > 0) {
+        if (mapping.typeCol !== null) {
+          const typeVal = (row[mapping.typeCol] ?? '').trim();
+          if (TYPE_EXPENSE_RE.test(typeVal)) {
+            amount = -Math.abs(amount);
+          } else if (TYPE_INCOME_RE.test(typeVal)) {
+            amount = Math.abs(amount);
+          }
+        } else if (!amountColHasNegative) {
+          if (INCOME_HINT_RE.test(description)) {
+            amount = Math.abs(amount);
+          } else if (EXPENSE_HINT_RE.test(description)) {
+            amount = -Math.abs(amount);
+          } else {
+            amount = -Math.abs(amount);
+          }
+        }
+      }
     } else {
-      const debit = mapping.debitCol !== null ? parseFlexibleAmount(row[mapping.debitCol] ?? '') : null;
+      const debit =
+        mapping.debitCol !== null ? parseFlexibleAmount(row[mapping.debitCol] ?? '') : null;
       const credit =
         mapping.creditCol !== null ? parseFlexibleAmount(row[mapping.creditCol] ?? '') : null;
       if (credit !== null && credit !== 0) {
@@ -389,10 +492,21 @@ export function extractTransactionsFromCsv(
         ? (parseFlexibleAmount(row[mapping.balanceCol] ?? '') ?? undefined)
         : undefined;
 
+    let mcc: string | undefined;
+    if (mapping.mccCol !== null && mapping.mccCol !== undefined) {
+      const mccMatch = (row[mapping.mccCol] ?? '').match(/\b(\d{4})\b/);
+      if (mccMatch) mcc = mccMatch[1];
+    }
+    if (!mcc) {
+      const descMcc = description.match(/\bmcc\s*[:#]?\s*(\d{4})\b/i);
+      if (descMcc) mcc = descMcc[1];
+    }
+
     result.push({
       id: `tx-csv-${idx}`,
       date,
       description,
+      mcc,
       amount,
       currency,
       balanceAfter,

@@ -107,6 +107,7 @@ describe('cash-flow simulator', () => {
       ],
       goals: [],
       snapshots: [],
+      merchantRules: [],
       scenarios: [
         {
           id: 'sc-base',
@@ -188,6 +189,7 @@ describe('cash-flow simulator', () => {
       oneTimeEvents: [],
       goals: [],
       snapshots: [],
+      merchantRules: [],
       scenarios: [
         {
           id: 'sc-base',

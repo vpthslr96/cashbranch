@@ -20,6 +20,7 @@ import {
   FinancialGoal,
   HorizonKey,
   Locale,
+  MerchantRule,
   OneTimeEvent,
   RecurrenceFrequency,
   RecurringFlow,
@@ -111,6 +112,7 @@ function normalizeFinanceData(raw: FinanceData): FinanceData {
     simpleConfig,
     goals: Array.isArray(raw.goals) ? raw.goals : [],
     snapshots: Array.isArray(raw.snapshots) ? raw.snapshots : [],
+    merchantRules: Array.isArray(raw.merchantRules) ? raw.merchantRules : [],
     scenarios: raw.scenarios.map((s) => ({
       ...s,
       overrides: {
@@ -194,6 +196,10 @@ interface FinanceStore {
     note?: string;
   }) => void;
   deleteSnapshot: (id: string) => void;
+
+  // Merchant rules (Statement Spend Audit)
+  upsertMerchantRule: (rule: Omit<MerchantRule, 'id'>) => void;
+  deleteMerchantRule: (id: string) => void;
 
   // Branch overrides & Loan constructor
   setBranchFlowAmountOverride: (flowId: string, amount: number | null) => void;
@@ -563,6 +569,43 @@ export const useFinanceStore = create<FinanceStore>((setState, getState) => ({
     commit(setState, (d) => ({
       ...d,
       snapshots: (d.snapshots ?? []).filter((s) => s.id !== id),
+    })),
+
+  upsertMerchantRule: (rule) =>
+    commit(setState, (d) => {
+      const pattern = rule.pattern.trim().toLowerCase();
+      if (!pattern) return d;
+      const existingList = d.merchantRules ?? [];
+      const existing = existingList.find((r) => r.pattern.toLowerCase() === pattern);
+      if (existing) {
+        return {
+          ...d,
+          merchantRules: existingList.map((r) =>
+            r.id === existing.id
+              ? { ...r, pattern, category: rule.category, tier: rule.tier, label: rule.label }
+              : r,
+          ),
+        };
+      }
+      return {
+        ...d,
+        merchantRules: [
+          ...existingList,
+          {
+            id: uid('rule'),
+            pattern,
+            category: rule.category,
+            tier: rule.tier,
+            label: rule.label,
+          },
+        ],
+      };
+    }),
+
+  deleteMerchantRule: (id) =>
+    commit(setState, (d) => ({
+      ...d,
+      merchantRules: (d.merchantRules ?? []).filter((r) => r.id !== id),
     })),
 
   setBranchFlowAmountOverride: (flowId, amount) =>

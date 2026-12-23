@@ -180,6 +180,7 @@ export function buildDataFromQuickSetup(
     oneTimeEvents,
     goals,
     snapshots: [],
+    merchantRules: Array.isArray(currentData.merchantRules) ? currentData.merchantRules : [],
     scenarios,
     activeScenarioId: 'sc-base',
     compareScenarioId,

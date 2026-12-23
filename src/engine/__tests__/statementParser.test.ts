@@ -3,6 +3,7 @@ import type { PdfRow } from '../pdfReader';
 import {
   decodeFileBuffer,
   detectCsvStructure,
+  detectTabularStructure,
   extractTransactionsFromCsv,
   extractTransactionsFromPdfLines,
   extractTransactionsFromPdfRows,
@@ -163,5 +164,29 @@ describe('statementParser', () => {
     expect(lineTxs.length).toBe(1);
     expect(lineTxs[0].amount).toBe(730.8);
     expect(lineTxs[0].balanceAfter).toBeUndefined();
+  });
+
+  it('parses Excel tabular rows with preamble, typeCol, MCC, and serial dates', () => {
+    const matrix: string[][] = [
+      ['Выписка по счёту'],
+      ['Клиент: Иван'],
+      ['Период: 01.02.2026 - 28.02.2026'],
+      ['Дата', 'Описание', 'Тип операции', 'Сумма', 'Валюта', 'MCC', 'Остаток'],
+      ['46055', 'SANTA 104 MINSK', 'Списание', '45.60', 'BYN', '5411', '1954.40'],
+      ['10.02.2026', 'Зарплата ООО ТехСофт', 'Зачисление', '2500.00', 'BYN', '', '4454.40'],
+    ];
+
+    const preview = detectTabularStructure(matrix, { sourceFormat: 'excel' });
+    expect(preview.headerRowIndex).toBe(3);
+    expect(preview.mapping.typeCol).toBe(2);
+    expect(preview.mapping.mccCol).toBe(5);
+
+    const txs = extractTransactionsFromCsv(preview, preview.mapping, 'BYN');
+    expect(txs).toHaveLength(2);
+    expect(txs[0].date).toBe('2026-02-02');
+    expect(txs[0].amount).toBe(-45.6);
+    expect(txs[0].mcc).toBe('5411');
+    expect(txs[1].amount).toBe(2500);
+    expect(txs[1].balanceAfter).toBe(4454.4);
   });
 });

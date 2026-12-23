@@ -269,6 +269,7 @@ export function createDemoData(todayIso: string = getTodayIso()): FinanceData {
         enabled: true,
       },
     ],
+    merchantRules: [],
     snapshots: [
       {
         id: 'snap-demo-1',
@@ -355,6 +356,7 @@ export function createEmptyData(baseCurrency: CurrencyCode = 'BYN'): FinanceData
     oneTimeEvents: [],
     goals: [],
     snapshots: [],
+    merchantRules: [],
     scenarios: [
       {
         id: 'sc-base',

@@ -1,5 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  BookmarkCheck,
   CheckCircle2,
   FileSpreadsheet,
   FileText,
@@ -7,13 +9,23 @@ import {
   PieChart,
   Plus,
   Repeat,
+  Scissors,
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   Wallet,
 } from 'lucide-react';
 import { getTodayIso } from '../engine/dateUtils';
+import type { ExcelWorkbookData } from '../engine/excelReader';
+import {
+  buildSpendAudit,
+  getDefaultTierForCategory,
+  SPEND_CATEGORIES,
+  SPEND_CATEGORY_MAP,
+  SPEND_TIER_LABELS,
+} from '../engine/spendAudit';
 import {
   analyzeStatement,
   guessCategory,
@@ -25,13 +37,14 @@ import {
   CsvColumnMapping,
   decodeFileBuffer,
   detectCsvStructure,
+  detectTabularStructure,
   extractTransactionsFromCsv,
   extractTransactionsFromPdfRows,
   ParsedCsvPreview,
   RawTransaction,
 } from '../engine/statementParser';
 import { useFinanceStore } from '../store/useFinanceStore';
-import { FlowCategory, RecurrenceFrequency, Scenario } from '../types/finance';
+import { RecurrenceFrequency, Scenario, SpendCategory } from '../types/finance';
 import { formatFullRuDate, formatMoney } from '../utils/format';
 
 interface ImportTabProps {
@@ -47,23 +60,42 @@ const FREQ_LABELS: Record<RecurrenceFrequency, string> = {
   yearly: 'Раз в год',
 };
 
-const CATEGORY_LABELS: Record<FlowCategory, string> = {
-  salary: 'Зарплата',
-  freelance: 'Фриланс',
-  housing: 'Жильё и ЖКУ',
-  living: 'Еда и жизнь',
-  debt: 'Кредиты / долги',
-  subscription: 'Подписки',
-  savings_transfer: 'Переводы',
-  other: 'Другое',
-};
+const RU_MONTH_NAMES = [
+  'Янв',
+  'Фев',
+  'Мар',
+  'Апр',
+  'Май',
+  'Июн',
+  'Июл',
+  'Авг',
+  'Сен',
+  'Окт',
+  'Ноя',
+  'Дек',
+];
+
+function formatMonthPill(ym: string): string {
+  const [y, m] = ym.split('-');
+  const idx = Number(m) - 1;
+  return `${RU_MONTH_NAMES[idx] ?? m} ${y}`;
+}
 
 export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
-  const { data, addFlow, updateFlow, calibrateAccountBalance } = useFinanceStore();
+  const {
+    data,
+    addFlow,
+    updateFlow,
+    calibrateAccountBalance,
+    upsertMerchantRule,
+    deleteMerchantRule,
+  } = useFinanceStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fileName, setFileName] = useState<string | null>(null);
-  const [sourceKind, setSourceKind] = useState<'csv' | 'pdf' | null>(null);
+  const [sourceKind, setSourceKind] = useState<'tabular' | 'pdf' | null>(null);
+  const [excelWorkbook, setExcelWorkbook] = useState<ExcelWorkbookData | null>(null);
+  const [activeSheet, setActiveSheet] = useState<string>('');
   const [csvPreview, setCsvPreview] = useState<ParsedCsvPreview | null>(null);
   const [mapping, setMapping] = useState<CsvColumnMapping | null>(null);
   const [pdfTransactions, setPdfTransactions] = useState<RawTransaction[] | null>(null);
@@ -71,8 +103,14 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     detectedColumns: string[];
     rawSampleLines: string[];
   } | null>(null);
+
+  const [auditMonth, setAuditMonth] = useState<string>('all');
+  const [cutPct, setCutPct] = useState<number>(30);
   const [txSearch, setTxSearch] = useState('');
-  const [txFilter, setTxFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [txFilter, setTxFilter] = useState<
+    'all' | 'expense' | 'income' | 'uncategorized' | 'cuttable'
+  >('all');
+  const [categoryOverrides, setCategoryOverrides] = useState<Record<string, SpendCategory>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -81,14 +119,15 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const [addedTxIds, setAddedTxIds] = useState<Set<string>>(new Set());
   const [targetAccountId, setTargetAccountId] = useState<string>(data.accounts[0]?.id ?? '');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const opsSectionRef = useRef<HTMLDetailsElement>(null);
 
   const showToast = (msg: string) => {
     setFeedback(msg);
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 3500);
   };
 
   const transactions = useMemo(() => {
-    if (sourceKind === 'csv' && csvPreview && mapping) {
+    if (sourceKind === 'tabular' && csvPreview && mapping) {
       return extractTransactionsFromCsv(csvPreview, mapping, data.baseCurrency);
     }
     if (sourceKind === 'pdf' && pdfTransactions) {
@@ -108,6 +147,20 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     [transactions, data.recurringFlows, data.baseCurrency, data.fxRates],
   );
 
+  const merchantRules = data.merchantRules ?? [];
+
+  const audit = useMemo(
+    () =>
+      buildSpendAudit(
+        analysis.transactions,
+        merchantRules,
+        data.baseCurrency,
+        data.fxRates,
+        auditMonth,
+      ),
+    [analysis.transactions, merchantRules, data.baseCurrency, data.fxRates, auditMonth],
+  );
+
   const syncDefaultSelection = (candidates: RecurringCandidate[]) => {
     const next = new Set<string>();
     for (const c of candidates) {
@@ -115,6 +168,20 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     }
     setSelectedIds(next);
     setAddedTxIds(new Set());
+    setCategoryOverrides({});
+    setAuditMonth('all');
+    setTxFilter('all');
+  };
+
+  const applyTabularPreview = (preview: ParsedCsvPreview) => {
+    setSourceKind('tabular');
+    setCsvPreview(preview);
+    setMapping(preview.mapping);
+    setPdfTransactions(null);
+    setPdfMeta(null);
+    const txs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
+    const res = analyzeStatement(txs, data.recurringFlows, data.baseCurrency, data.fxRates);
+    syncDefaultSelection(res.recurringCandidates);
   };
 
   const processFile = async (file: File) => {
@@ -124,8 +191,14 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
 
     try {
       const buffer = await file.arrayBuffer();
-      const isPdf =
-        file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+      const lowerName = file.name.toLowerCase();
+      const isPdf = lowerName.endsWith('.pdf') || file.type === 'application/pdf';
+      const isExcel =
+        lowerName.endsWith('.xlsx') ||
+        lowerName.endsWith('.xls') ||
+        lowerName.endsWith('.ods') ||
+        file.type.includes('spreadsheet') ||
+        file.type.includes('excel');
 
       if (isPdf) {
         const { readPdfRows } = await import('../engine/pdfReader');
@@ -133,10 +206,12 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         const parsed = extractTransactionsFromPdfRows(rows, data.baseCurrency);
         if (parsed.transactions.length === 0) {
           setError(
-            'Не удалось найти операции в PDF. Попробуйте выгрузить выписку в CSV/TSV из интернет-банка.',
+            'Не удалось найти операции в PDF. Рекомендуем выгрузить выписку в Excel (.xlsx) или CSV.',
           );
         }
         setSourceKind('pdf');
+        setExcelWorkbook(null);
+        setActiveSheet('');
         setCsvPreview(null);
         setMapping(null);
         setPdfTransactions(parsed.transactions);
@@ -151,17 +226,20 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
           data.fxRates,
         );
         syncDefaultSelection(res.recurringCandidates);
+      } else if (isExcel) {
+        const { readExcelWorkbook } = await import('../engine/excelReader');
+        const wb = await readExcelWorkbook(buffer);
+        setExcelWorkbook(wb);
+        setActiveSheet(wb.defaultSheet);
+        const sheetRows = wb.sheets[wb.defaultSheet] ?? [];
+        const preview = detectTabularStructure(sheetRows, { sourceFormat: 'excel' });
+        applyTabularPreview(preview);
       } else {
+        setExcelWorkbook(null);
+        setActiveSheet('');
         const { text, encoding } = decodeFileBuffer(buffer);
         const preview = detectCsvStructure(text, encoding);
-        setSourceKind('csv');
-        setCsvPreview(preview);
-        setMapping(preview.mapping);
-        setPdfTransactions(null);
-        setPdfMeta(null);
-        const txs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
-        const res = analyzeStatement(txs, data.recurringFlows, data.baseCurrency, data.fxRates);
-        syncDefaultSelection(res.recurringCandidates);
+        applyTabularPreview(preview);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка чтения файла');
@@ -170,19 +248,35 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     }
   };
 
+  const handleSheetChange = (sheetName: string) => {
+    if (!excelWorkbook) return;
+    setActiveSheet(sheetName);
+    const sheetRows = excelWorkbook.sheets[sheetName] ?? [];
+    const preview = detectTabularStructure(sheetRows, { sourceFormat: 'excel' });
+    applyTabularPreview(preview);
+  };
+
+  const handleHeaderRowChange = (newHeaderIdx: number) => {
+    if (!csvPreview?.allRows) return;
+    const nextPreview = detectTabularStructure(csvPreview.allRows, {
+      encoding: csvPreview.encoding,
+      delimiter: csvPreview.delimiter,
+      sourceFormat: csvPreview.sourceFormat,
+      forcedHeaderRowIndex: newHeaderIdx,
+    });
+    setCsvPreview(nextPreview);
+    setMapping(nextPreview.mapping);
+  };
+
   const handleLoadSample = () => {
     setError(null);
+    setExcelWorkbook(null);
+    setActiveSheet('');
     const today = getTodayIso();
     const csvText = createSampleStatementCsv(today);
     const preview = detectCsvStructure(csvText, 'utf-8');
     setFileName('sample-bank-statement-3m.csv');
-    setSourceKind('csv');
-    setCsvPreview(preview);
-    setMapping(preview.mapping);
-    setPdfTransactions(null);
-    const txs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
-    const res = analyzeStatement(txs, data.recurringFlows, data.baseCurrency, data.fxRates);
-    syncDefaultSelection(res.recurringCandidates);
+    applyTabularPreview(preview);
   };
 
   const toggleCandidate = (id: string) => {
@@ -228,7 +322,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     );
     if (existingLiving) {
       updateFlow(existingLiving.id, { amount: weekly });
-      showToast(`Обновлён поток «${existingLiving.name}»: ${formatMoney(weekly, data.baseCurrency)}/нед`);
+      showToast(
+        `Обновлён поток «${existingLiving.name}»: ${formatMoney(weekly, data.baseCurrency)}/нед`,
+      );
     } else {
       addFlow({
         name: 'Еда и повседневные траты',
@@ -250,8 +346,19 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const filteredTransactions = useMemo(() => {
     const q = txSearch.trim().toLowerCase();
     return analysis.transactions.filter((tx) => {
+      if (auditMonth !== 'all' && tx.amount < 0 && !tx.date.startsWith(auditMonth)) return false;
       if (txFilter === 'income' && tx.amount <= 0) return false;
       if (txFilter === 'expense' && tx.amount >= 0) return false;
+      if (txFilter === 'uncategorized') {
+        if (tx.amount >= 0) return false;
+        const cls = audit.classifiedMap[tx.id];
+        if (!cls || cls.category !== 'uncategorized') return false;
+      }
+      if (txFilter === 'cuttable') {
+        if (tx.amount >= 0) return false;
+        const cls = audit.classifiedMap[tx.id];
+        if (!cls || cls.tier !== 'cuttable') return false;
+      }
       if (!q) return true;
       return (
         tx.description.toLowerCase().includes(q) ||
@@ -259,7 +366,21 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         tx.date.includes(q)
       );
     });
-  }, [analysis.transactions, txSearch, txFilter]);
+  }, [analysis.transactions, txSearch, txFilter, auditMonth, audit.classifiedMap]);
+
+  const handleSaveRuleForTx = (tx: RawTransaction, category: SpendCategory) => {
+    const labelSource = tx.merchantRaw || tx.description;
+    const clean = normalizeMerchant(labelSource);
+    const pattern = clean.split(' ').slice(0, 3).join(' ').trim() || clean;
+    const tier = getDefaultTierForCategory(category);
+    upsertMerchantRule({
+      pattern,
+      category,
+      tier,
+      label: pattern,
+    });
+    showToast(`Правило сохранено: «${pattern}» → ${SPEND_CATEGORY_MAP[category].label}`);
+  };
 
   const handlePromoteTxToFlow = (tx: RawTransaction) => {
     const labelSource = tx.merchantRaw || tx.description;
@@ -302,6 +423,18 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     );
   };
 
+  const jumpToUncategorized = () => {
+    setTxFilter('uncategorized');
+    if (opsSectionRef.current) {
+      opsSectionRef.current.open = true;
+      opsSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const monthlyCutSavings = Math.round((audit.tierTotals.cuttable * cutPct) / 100);
+  const monthsInScope = auditMonth === 'all' ? Math.max(1, audit.availableMonths.length) : 1;
+  const perMonthCutSavings = Math.round(monthlyCutSavings / monthsInScope);
+
   return (
     <div className="space-y-5">
       {/* Dropzone & Privacy */}
@@ -328,23 +461,17 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         </div>
 
         <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-white">
-          Импорт банковской выписки (CSV / TSV / PDF)
+          Импорт банковской выписки (Excel .xlsx/.xls, CSV, PDF)
         </h3>
         <p className="mx-auto mt-1 max-w-xl text-xs text-slate-500 dark:text-slate-400">
-          Перетащите файл выписки сюда. Парсер сам найдёт регулярные платежи, посчитает ваш реальный
-          еженедельный буфер на жизнь и предложит откалибровать остаток счёта.
+          Перетащите Excel или CSV из банка. Если шапка таблицы начинается не с 1-й строки или суммы
+          без знака «−» — вы сможете указать колонки в 2 клика.
         </p>
 
         <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
           <ShieldCheck className="h-3.5 w-3.5" />
           100% локально в браузере — файлы никуда не отправляются
         </div>
-
-        <p className="mx-auto mt-2.5 max-w-xl text-[11px] text-slate-500 dark:text-slate-400">
-          Совет: выгрузите из интернет-банка выписку за <strong>2–3 месяца</strong> в{' '}
-          <strong>CSV</strong> (или <strong>PDF</strong>). Кодировки UTF-8 и Windows-1251
-          определяются автоматически; если счетов несколько — загрузите их по очереди.
-        </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -354,7 +481,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
           >
             <Upload className="h-4 w-4" />
-            {loading ? 'Читаю файл...' : 'Выбрать файл (CSV / PDF)'}
+            {loading ? 'Читаю файл...' : 'Выбрать файл (.xlsx / .xls / .csv / .pdf)'}
           </button>
 
           <button
@@ -370,7 +497,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv,.tsv,.txt,.pdf,text/csv,application/pdf"
+          accept=".xlsx,.xls,.ods,.csv,.tsv,.txt,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/pdf"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -393,24 +520,68 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
         </div>
       )}
 
-      {/* CSV Column Mapper */}
-      {sourceKind === 'csv' && csvPreview && mapping && (
-        <details className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
+      {/* Universal Tabular Column Mapper (Excel / CSV) */}
+      {sourceKind === 'tabular' && csvPreview && mapping && (
+        <details
+          open={transactions.length === 0}
+          className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70"
+        >
           <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
             <span className="flex items-center gap-2">
-              <FileText className="h-4 w-4 text-slate-400" />
-              Настройка колонок: {fileName}
+              <FileText className="h-4 w-4 text-emerald-500" />
+              Универсальная настройка колонок: {fileName}
             </span>
             <span className="text-[11px] font-normal text-slate-500">
-              Кодировка: {csvPreview.encoding.toUpperCase()} · Разделитель: «
-              {csvPreview.delimiter === '\t' ? 'TAB' : csvPreview.delimiter}» · Найдено операций:{' '}
-              {transactions.length}
+              {csvPreview.sourceFormat === 'excel'
+                ? `Excel · Лист «${activeSheet}»`
+                : `CSV (${csvPreview.encoding.toUpperCase()})`}{' '}
+              · Строка заголовков: {csvPreview.headerRowIndex + 1} · Операций: {transactions.length}
             </span>
           </summary>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {excelWorkbook && excelWorkbook.sheetNames.length > 1 && (
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Лист Excel
+                </label>
+                <select
+                  value={activeSheet}
+                  onChange={(e) => handleSheetChange(e.target.value)}
+                  className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  {excelWorkbook.sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {csvPreview.allRows && csvPreview.allRows.length > 1 && (
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Строка заголовков
+                </label>
+                <select
+                  value={csvPreview.headerRowIndex}
+                  onChange={(e) => handleHeaderRowChange(Number(e.target.value))}
+                  className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  {csvPreview.allRows.slice(0, 40).map((row, idx) => (
+                    <option key={idx} value={idx}>
+                      Строка {idx + 1}: {row.filter(Boolean).slice(0, 3).join(' | ').slice(0, 36)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
-              <label className="text-[11px] text-slate-400">Дата</label>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Дата
+              </label>
               <select
                 value={mapping.dateCol}
                 onChange={(e) => setMapping({ ...mapping, dateCol: Number(e.target.value) })}
@@ -425,7 +596,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
 
             <div>
-              <label className="text-[11px] text-slate-400">Описание</label>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Описание / Мерчант
+              </label>
               <select
                 value={mapping.descriptionCol}
                 onChange={(e) =>
@@ -442,7 +615,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
 
             <div>
-              <label className="text-[11px] text-slate-400">Сумма (общая)</label>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Сумма (общая)
+              </label>
               <select
                 value={mapping.amountCol ?? -1}
                 onChange={(e) => {
@@ -461,7 +636,30 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
 
             <div>
-              <label className="text-[11px] text-slate-400">Расход (Дебет)</label>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Тип (Приход / Расход)
+              </label>
+              <select
+                value={mapping.typeCol ?? -1}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setMapping({ ...mapping, typeCol: val === -1 ? null : val });
+                }}
+                className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                <option value={-1}>Определять по знаку / тексту</option>
+                {csvPreview.headers.map((h, i) => (
+                  <option key={i} value={i}>
+                    {h || `Кол. ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Расход (Дебет)
+              </label>
               <select
                 value={mapping.debitCol ?? -1}
                 onChange={(e) => {
@@ -480,7 +678,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
 
             <div>
-              <label className="text-[11px] text-slate-400">Приход (Кредит)</label>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Приход (Кредит)
+              </label>
               <select
                 value={mapping.creditCol ?? -1}
                 onChange={(e) => {
@@ -499,7 +699,51 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
 
             <div>
-              <label className="text-[11px] text-slate-400">Остаток</label>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Валюта
+              </label>
+              <select
+                value={mapping.currencyCol ?? -1}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setMapping({ ...mapping, currencyCol: val === -1 ? null : val });
+                }}
+                className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                <option value={-1}>Базовая ({data.baseCurrency})</option>
+                {csvPreview.headers.map((h, i) => (
+                  <option key={i} value={i}>
+                    {h || `Кол. ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                MCC-код
+              </label>
+              <select
+                value={mapping.mccCol ?? -1}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setMapping({ ...mapping, mccCol: val === -1 ? null : val });
+                }}
+                className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                <option value={-1}>Нет</option>
+                {csvPreview.headers.map((h, i) => (
+                  <option key={i} value={i}>
+                    {h || `Кол. ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Остаток
+              </label>
               <select
                 value={mapping.balanceCol ?? -1}
                 onChange={(e) => {
@@ -545,11 +789,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                             : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
-                        {formatMoney(tx.amount, tx.currency, { signed: true })}
+                        {formatMoney(tx.amount, tx.currency, { signed: true, decimals: 2 })}
                       </td>
                       <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-slate-500">
                         {tx.balanceAfter !== undefined
-                          ? formatMoney(tx.balanceAfter, tx.currency)
+                          ? formatMoney(tx.balanceAfter, tx.currency, { decimals: 2 })
                           : '—'}
                       </td>
                     </tr>
@@ -610,6 +854,191 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 {analysis.detectedEndingBalance
                   ? `На ${formatFullRuDate(analysis.detectedEndingBalance.date)}`
                   : 'Нет колонки остатка'}
+              </div>
+            </div>
+          </div>
+
+          {/* Куда уходят деньги и что урезать (Spend Leak Audit) */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <PieChart className="h-4 w-4 text-emerald-500" />
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Куда уходят деньги и что можно урезать
+                  </h4>
+                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                    Разобрано {audit.categorizedPct}%
+                  </span>
+                  {audit.uncategorizedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={jumpToUncategorized}
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-600 hover:bg-amber-500/25 dark:text-amber-300"
+                    >
+                      <AlertCircle className="h-3 w-3" />
+                      Неразобранное: {audit.uncategorizedCount}
+                    </button>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  Разделение по срезаемости: обязательная база, гибкие нужды и чистые «утечки».
+                </p>
+              </div>
+
+              {/* Month filter pills */}
+              {audit.availableMonths.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-950">
+                  <button
+                    type="button"
+                    onClick={() => setAuditMonth('all')}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                      auditMonth === 'all'
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    Весь период
+                  </button>
+                  {audit.availableMonths.map((ym) => (
+                    <button
+                      key={ym}
+                      type="button"
+                      onClick={() => setAuditMonth(ym)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                        auditMonth === ym
+                          ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {formatMonthPill(ym)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 3 Tier Cards + Cuttable Simulator */}
+            <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {SPEND_TIER_LABELS.fixed}
+                </div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                  {formatMoney(audit.tierTotals.fixed, data.baseCurrency)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">
+                  {audit.tierShares.fixed}% от расходов · жильё, долги, связь
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3.5">
+                <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  {SPEND_TIER_LABELS.essential_flex}
+                </div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                  {formatMoney(audit.tierTotals.essential_flex, data.baseCurrency)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {audit.tierShares.essential_flex}% · продукты, аптеки, транспорт
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
+                <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  {SPEND_TIER_LABELS.cuttable}
+                </div>
+                <div className="mt-1 text-lg font-bold tabular-nums text-amber-700 dark:text-amber-300">
+                  {formatMoney(audit.tierTotals.cuttable, data.baseCurrency)}
+                </div>
+                <div className="mt-1 text-[11px] text-amber-800/80 dark:text-amber-200/80">
+                  {audit.tierShares.cuttable}% · кафе, такси, WB/Ozon, подписки
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 p-3.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                  <span className="inline-flex items-center gap-1">
+                    <Scissors className="h-3.5 w-3.5" />
+                    Если урезать утечки на {cutPct}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={70}
+                  step={5}
+                  value={cutPct}
+                  onChange={(e) => setCutPct(Number(e.target.value))}
+                  className="mt-2 w-full accent-blue-500"
+                />
+                <div className="mt-1 text-sm font-bold tabular-nums text-blue-700 dark:text-blue-300">
+                  +{formatMoney(perMonthCutSavings, data.baseCurrency)}/мес
+                </div>
+                <div className="text-[10px] text-blue-700/80 dark:text-blue-300/80">
+                  Это +{formatMoney(perMonthCutSavings * 12, data.baseCurrency)} за год
+                </div>
+              </div>
+            </div>
+
+            {/* Category Bars + Top 10 Places */}
+            <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <div>
+                <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Расходы по точным категориям
+                </div>
+                <div className="space-y-2.5">
+                  {audit.categories.map((item) => (
+                    <div key={item.category}>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+                          <span>{item.label}</span>
+                          {item.tier === 'cuttable' && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-300">
+                              Утечка
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {formatMoney(item.total, data.baseCurrency)} ({item.sharePct}%)
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <div
+                          className={`h-full rounded-full ${item.barColor}`}
+                          style={{ width: `${Math.min(100, item.sharePct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Топ-10 мест, куда ушли деньги
+                </div>
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/70 bg-slate-50/40 dark:divide-slate-800/70 dark:border-slate-800 dark:bg-slate-950/40">
+                  {audit.topMerchants.map((m, i) => (
+                    <div
+                      key={m.cleanKey + i}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-slate-800 dark:text-slate-200">
+                          {i + 1}. {m.name}{' '}
+                          <span className="text-[10px] text-slate-400">({m.count})</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {SPEND_CATEGORY_MAP[m.category].label}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right font-bold tabular-nums text-slate-900 dark:text-white">
+                        {formatMoney(m.total, data.baseCurrency)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -728,24 +1157,6 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                   </div>
                 </div>
 
-                {analysis.livingBuffer.topMerchants.length > 0 && (
-                  <div className="mt-3 space-y-1.5">
-                    <div className="text-[11px] font-medium text-slate-400">
-                      Топ повседневных трат:
-                    </div>
-                    {analysis.livingBuffer.topMerchants.map((m, i) => (
-                      <div key={i} className="flex items-center justify-between text-xs">
-                        <span className="truncate text-slate-600 dark:text-slate-300">
-                          {m.name} ({m.count})
-                        </span>
-                        <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {formatMoney(m.total, data.baseCurrency)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
                 <button
                   type="button"
                   disabled={analysis.livingBuffer.weeklyAverage <= 0}
@@ -795,66 +1206,22 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               )}
             </div>
           </div>
-        </>
-      )}
 
-      {/* Category Breakdown + Full Operations Table */}
-      {transactions.length > 0 && (
-        <div className="space-y-4">
-          {analysis.categoryBreakdown.length > 0 && (
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
-              <div className="flex items-center gap-2">
-                <PieChart className="h-4 w-4 text-emerald-500" />
-                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Структура расходов по категориям
-                </h4>
-              </div>
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {analysis.categoryBreakdown.map((item) => (
-                  <div
-                    key={item.category}
-                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-700 dark:text-slate-300">
-                        {CATEGORY_LABELS[item.category]}
-                      </span>
-                      <span className="font-bold tabular-nums text-slate-900 dark:text-white">
-                        {item.sharePct}%
-                      </span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-emerald-500"
-                        style={{ width: `${Math.min(100, item.sharePct)}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                      <span>{item.count} опер.</span>
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">
-                        {formatMoney(item.total, data.baseCurrency)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Full Parsed Operations Table */}
+          {/* Interactive Operations Table with Rule Memory */}
           <details
-            open={sourceKind === 'pdf'}
+            ref={opsSectionRef}
+            open={sourceKind === 'pdf' || audit.uncategorizedCount > 0}
             className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70"
           >
             <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-              <span>Распознанные операции ({analysis.transactions.length})</span>
+              <span>Разбор операций и правила ({analysis.transactions.length})</span>
               <span className="text-[11px] font-normal text-slate-500">
-                Можно вручную добавить любую операцию в регулярные потоки
+                Назначьте категорию и нажмите «Запомнить» — она применится ко всем похожим тратам
               </span>
             </summary>
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="relative flex-1 min-w-[200px]">
+              <div className="relative min-w-[200px] flex-1">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
                   type="text"
@@ -864,41 +1231,54 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                   className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
               </div>
-              <div className="flex items-center rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-                {(['all', 'expense', 'income'] as const).map((fk) => (
+              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
+                {(
+                  [
+                    { key: 'all', label: 'Все' },
+                    { key: 'expense', label: 'Расходы' },
+                    { key: 'income', label: 'Доходы' },
+                    {
+                      key: 'uncategorized',
+                      label: `Неразобранное (${audit.uncategorizedCount})`,
+                    },
+                    { key: 'cuttable', label: 'Утечки' },
+                  ] as const
+                ).map((fk) => (
                   <button
-                    key={fk}
+                    key={fk.key}
                     type="button"
-                    onClick={() => setTxFilter(fk)}
+                    onClick={() => setTxFilter(fk.key)}
                     className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                      txFilter === fk
+                      txFilter === fk.key
                         ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-white'
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    {fk === 'all' ? 'Все' : fk === 'expense' ? 'Расходы' : 'Доходы'}
+                    {fk.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="mt-3 max-h-96 overflow-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+            <div className="mt-3 max-h-[420px] overflow-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-slate-50 text-[11px] text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] text-slate-500 dark:bg-slate-950 dark:text-slate-400">
                   <tr>
                     <th className="px-3 py-2 font-medium">Дата</th>
                     <th className="px-3 py-2 font-medium">Описание / Мерчант</th>
-                    <th className="px-3 py-2 font-medium">Категория</th>
+                    <th className="px-3 py-2 font-medium">Категория и правило</th>
                     <th className="px-3 py-2 text-right font-medium">Сумма</th>
-                    <th className="px-3 py-2 text-right font-medium">Остаток</th>
                     <th className="px-3 py-2 text-right font-medium" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {filteredTransactions.map((tx) => {
                     const labelSrc = tx.merchantRaw || tx.description;
-                    const kind = tx.amount >= 0 ? 'income' : 'expense';
-                    const { category } = guessCategory(normalizeMerchant(labelSrc), kind);
+                    const isExpense = tx.amount < 0;
+                    const classified = audit.classifiedMap[tx.id];
+                    const selectedCat =
+                      categoryOverrides[tx.id] ?? classified?.category ?? 'uncategorized';
+
                     return (
                       <tr key={tx.id}>
                         <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-slate-300">
@@ -908,14 +1288,47 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                           <div className="font-medium text-slate-900 dark:text-white">
                             {labelSrc}
                           </div>
-                          {tx.merchantRaw && tx.description !== tx.merchantRaw && (
-                            <div className="text-[10px] text-slate-400">{tx.description}</div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                            {tx.merchantRaw && tx.description !== tx.merchantRaw && (
+                              <span>{tx.description}</span>
+                            )}
+                            {tx.mcc && <span>MCC {tx.mcc}</span>}
+                          </div>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                            {CATEGORY_LABELS[category]}
-                          </span>
+                        <td className="px-3 py-2">
+                          {isExpense ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                value={selectedCat}
+                                onChange={(e) =>
+                                  setCategoryOverrides((prev) => ({
+                                    ...prev,
+                                    [tx.id]: e.target.value as SpendCategory,
+                                  }))
+                                }
+                                className="h-7 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-medium text-slate-800 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                              >
+                                {SPEND_CATEGORIES.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveRuleForTx(tx, selectedCat)}
+                                title="Запомнить правило для всех похожих операций"
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 text-[10px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                              >
+                                <BookmarkCheck className="h-3 w-3" />
+                                Запомнить
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                              Доход
+                            </span>
+                          )}
                         </td>
                         <td
                           className={`whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums ${
@@ -925,11 +1338,6 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                           }`}
                         >
                           {formatMoney(tx.amount, tx.currency, { signed: true, decimals: 2 })}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-500">
-                          {tx.balanceAfter !== undefined
-                            ? formatMoney(tx.balanceAfter, tx.currency, { decimals: 2 })
-                            : '—'}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-right">
                           {addedTxIds.has(tx.id) ? (
@@ -955,6 +1363,49 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
             </div>
           </details>
 
+          {/* Saved Merchant Rules Panel */}
+          <details className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
+            <summary className="flex cursor-pointer items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <span>Мои сохранённые правила мерчантов ({merchantRules.length})</span>
+              <span className="text-[11px] font-normal text-slate-400">
+                Применяются автоматически ко всем будущим выгрузкам
+              </span>
+            </summary>
+
+            {merchantRules.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                Пока нет сохранённых правил. Выберите категорию напротив любой операции выше и
+                нажмите «Запомнить».
+              </p>
+            ) : (
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {merchantRules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-slate-900 dark:text-white">
+                        {rule.pattern}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {SPEND_CATEGORY_MAP[rule.category]?.label ?? rule.category}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteMerchantRule(rule.id)}
+                      className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500"
+                      title="Удалить правило"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </details>
+
           {sourceKind === 'pdf' && pdfMeta && (
             <details className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70">
               <summary className="cursor-pointer text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -975,7 +1426,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               </div>
             </details>
           )}
-        </div>
+        </>
       )}
     </div>
   );
