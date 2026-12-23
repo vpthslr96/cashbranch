@@ -39,6 +39,7 @@ import {
   detectCsvStructure,
   detectTabularStructure,
   extractTransactionsFromCsv,
+  extractTransactionsFromExcelLines,
   extractTransactionsFromPdfRows,
   ParsedCsvPreview,
   RawTransaction,
@@ -94,6 +95,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
 
   const [fileName, setFileName] = useState<string | null>(null);
   const [sourceKind, setSourceKind] = useState<'tabular' | 'pdf' | null>(null);
+  const [parseMode, setParseMode] = useState<'columns' | 'lines'>('columns');
   const [excelWorkbook, setExcelWorkbook] = useState<ExcelWorkbookData | null>(null);
   const [activeSheet, setActiveSheet] = useState<string>('');
   const [csvPreview, setCsvPreview] = useState<ParsedCsvPreview | null>(null);
@@ -127,6 +129,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   };
 
   const transactions = useMemo(() => {
+    if (sourceKind === 'tabular' && parseMode === 'lines' && csvPreview?.allRows) {
+      return extractTransactionsFromExcelLines(csvPreview.allRows, data.baseCurrency);
+    }
     if (sourceKind === 'tabular' && csvPreview && mapping) {
       return extractTransactionsFromCsv(csvPreview, mapping, data.baseCurrency);
     }
@@ -134,7 +139,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       return pdfTransactions;
     }
     return [];
-  }, [sourceKind, csvPreview, mapping, pdfTransactions, data.baseCurrency]);
+  }, [sourceKind, parseMode, csvPreview, mapping, pdfTransactions, data.baseCurrency]);
 
   const analysis = useMemo(
     () =>
@@ -179,8 +184,23 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
     setMapping(preview.mapping);
     setPdfTransactions(null);
     setPdfMeta(null);
-    const txs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
-    const res = analyzeStatement(txs, data.recurringFlows, data.baseCurrency, data.fxRates);
+
+    const colTxs = extractTransactionsFromCsv(preview, preview.mapping, data.baseCurrency);
+    const lineTxs = preview.allRows
+      ? extractTransactionsFromExcelLines(preview.allRows, data.baseCurrency)
+      : [];
+
+    const useLines =
+      (colTxs.length === 0 && lineTxs.length > 0) ||
+      (lineTxs.length > 0 && lineTxs.length > colTxs.length * 2);
+
+    setParseMode(useLines ? 'lines' : 'columns');
+    const chosenTxs = useLines ? lineTxs : colTxs;
+    if (useLines) {
+      showToast(`Определён построчный формат Excel (из PDF) — найдено операций: ${lineTxs.length}`);
+    }
+
+    const res = analyzeStatement(chosenTxs, data.recurringFlows, data.baseCurrency, data.fxRates);
     syncDefaultSelection(res.recurringCandidates);
   };
 
@@ -535,9 +555,39 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               {csvPreview.sourceFormat === 'excel'
                 ? `Excel · Лист «${activeSheet}»`
                 : `CSV (${csvPreview.encoding.toUpperCase()})`}{' '}
-              · Строка заголовков: {csvPreview.headerRowIndex + 1} · Операций: {transactions.length}
+              · {parseMode === 'lines' ? 'Построчный разбор' : csvPreview.headerRowIndex >= 0 ? `Строка заголовков: ${csvPreview.headerRowIndex + 1}` : 'Без шапки'} · Операций: {transactions.length}
             </span>
           </summary>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Режим разбора таблицы:
+            </span>
+            <div className="flex items-center rounded-lg bg-slate-100 p-0.5 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => setParseMode('columns')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  parseMode === 'columns'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                По колонкам (таблица)
+              </button>
+              <button
+                type="button"
+                onClick={() => setParseMode('lines')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  parseMode === 'lines'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Построчно (Excel из PDF)
+              </button>
+            </div>
+          </div>
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {excelWorkbook && excelWorkbook.sheetNames.length > 1 && (
@@ -569,6 +619,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                   onChange={(e) => handleHeaderRowChange(Number(e.target.value))}
                   className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 >
+                  <option value={-1}>Нет шапки (данные с 1-й строки)</option>
                   {csvPreview.allRows.slice(0, 40).map((row, idx) => (
                     <option key={idx} value={idx}>
                       Строка {idx + 1}: {row.filter(Boolean).slice(0, 3).join(' | ').slice(0, 36)}
@@ -761,6 +812,30 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               </select>
             </div>
           </div>
+
+          {transactions.length === 0 && csvPreview.allRows && csvPreview.allRows.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                Сырые строки из файла (первые 8) — проверьте, в каких колонках лежат дата, описание и сумма:
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">
+                <table className="w-full text-left text-[11px]">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {csvPreview.allRows.slice(0, 8).map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        <td className="whitespace-nowrap px-2 py-1 text-slate-400">#{rIdx + 1}</td>
+                        {row.slice(0, 8).map((cell, cIdx) => (
+                          <td key={cIdx} className="max-w-[200px] truncate px-2 py-1 text-slate-700 dark:text-slate-300">
+                            {cell || '—'}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {transactions.length > 0 && (
             <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800">

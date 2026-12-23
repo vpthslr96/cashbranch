@@ -5,6 +5,7 @@ import {
   detectCsvStructure,
   detectTabularStructure,
   extractTransactionsFromCsv,
+  extractTransactionsFromExcelLines,
   extractTransactionsFromPdfLines,
   extractTransactionsFromPdfRows,
   parseFlexibleAmount,
@@ -188,5 +189,43 @@ describe('statementParser', () => {
     expect(txs[0].mcc).toBe('5411');
     expect(txs[1].amount).toBe(2500);
     expect(txs[1].balanceAfter).toBe(4454.4);
+  });
+
+  it('rejects date-containing rows as headers and parses PDF-converted Excel in line mode', () => {
+    const matrix: string[][] = [
+      ['Выписка по счёту'],
+      ['Период: 01.12.2026 - 23.12.2026'],
+      ['21.12.2026 Зачисление Аванс (заработная плата) Декабрь, 2026 согл.дог. 1805 от 20.07.2022 730.8 BYN 730.8 BYN', ''],
+      ['22.12.2026 Оплата товаров и услуг SANTA-104 MINSK 45.60 BYN', ''],
+    ];
+
+    const preview = detectTabularStructure(matrix, { sourceFormat: 'excel' });
+    expect(preview.headerRowIndex).toBe(-1);
+
+    const lineTxs = extractTransactionsFromExcelLines(matrix, 'BYN');
+    expect(lineTxs).toHaveLength(2);
+    expect(lineTxs[0].date).toBe('2026-12-21');
+    expect(lineTxs[0].amount).toBe(730.8);
+    expect(lineTxs[1].date).toBe('2026-12-22');
+    expect(lineTxs[1].amount).toBe(-45.6);
+  });
+
+  it('infers date, description, and amount columns on headerless multi-column Excel', () => {
+    const matrix: string[][] = [
+      ['01.12.2026', 'SANTA-104 MINSK', '-45.60', '1954.40'],
+      ['05.12.2026', 'EVROOPT MINSK', '-120.00', '1834.40'],
+      ['10.12.2026', 'ЗАЧИСЛЕНИЕ АВАНС', '1500.00', '3334.40'],
+    ];
+
+    const preview = detectTabularStructure(matrix, { sourceFormat: 'excel' });
+    expect(preview.headerRowIndex).toBe(-1);
+    expect(preview.mapping.dateCol).toBe(0);
+    expect(preview.mapping.descriptionCol).toBe(1);
+    expect(preview.mapping.amountCol).toBe(2);
+
+    const txs = extractTransactionsFromCsv(preview, preview.mapping, 'BYN');
+    expect(txs).toHaveLength(3);
+    expect(txs[0].amount).toBe(-45.6);
+    expect(txs[2].amount).toBe(1500);
   });
 });

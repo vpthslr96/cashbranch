@@ -265,8 +265,18 @@ const HEADER_KEYWORDS = [
 ];
 
 function scoreHeaderRow(cells: string[]): number {
+  const nonEmpty = cells.filter((c) => c.trim().length > 0);
+  if (nonEmpty.length < 2) return -1;
+
+  for (const c of nonEmpty) {
+    const trimmed = c.trim();
+    if (PDF_ROW_START_DATE_RE.test(trimmed) || parseFlexibleDate(trimmed) !== null) {
+      return -1;
+    }
+  }
+
   let score = 0;
-  for (const c of cells) {
+  for (const c of nonEmpty) {
     const low = c.toLowerCase();
     if (HEADER_KEYWORDS.some((kw) => low.includes(kw))) {
       score += 1;
@@ -290,7 +300,7 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
   if (dateCol === null && dataRows.length > 0) {
     // Fallback: first column that parses as a date in sample rows
     for (let c = 0; c < headers.length; c++) {
-      if (dataRows.slice(0, 5).some((r) => parseFlexibleDate(r[c] ?? '') !== null)) {
+      if (dataRows.slice(0, 15).some((r) => parseFlexibleDate(r[c] ?? '') !== null)) {
         dateCol = c;
         break;
       }
@@ -314,6 +324,22 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
     ],
     [dateCol],
   );
+  if (descriptionCol === null && dataRows.length > 0 && headers.length > 1) {
+    let bestCol = Math.min(1, headers.length - 1);
+    let bestAvgLen = -1;
+    for (let c = 0; c < headers.length; c++) {
+      if (c === dateCol) continue;
+      const sample = dataRows.slice(0, 15).map((r) => (r[c] ?? '').trim());
+      const avgLen =
+        sample.reduce((sum, v) => sum + (parseFlexibleAmount(v) === null ? v.length : 0), 0) /
+        Math.max(1, sample.length);
+      if (avgLen > bestAvgLen) {
+        bestAvgLen = avgLen;
+        bestCol = c;
+      }
+    }
+    descriptionCol = bestCol;
+  }
   if (descriptionCol === null) {
     descriptionCol = Math.min(1, Math.max(0, headers.length - 1));
   }
@@ -326,7 +352,7 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
     ['кредит', 'зачисление', 'приход', 'credit', 'inflow'],
     [dateCol, descriptionCol],
   );
-  const amountCol =
+  let amountCol =
     debitCol !== null && creditCol !== null
       ? null
       : findCol(['сумма', 'amount', 'итого', 'sum'], [dateCol, descriptionCol]);
@@ -336,11 +362,32 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
     [dateCol, descriptionCol],
   );
   const currencyCol = findCol(['валюта', 'currency', 'вал'], [dateCol, descriptionCol]);
-  const balanceCol = findCol(
+  let balanceCol = findCol(
     ['остаток', 'баланс', 'balance', 'исходящ'],
     [dateCol, descriptionCol],
   );
   const mccCol = findCol(['mcc', 'мсс'], [dateCol, descriptionCol]);
+
+  // Fallback for headerless sheets: infer amountCol (and balanceCol) from numeric data columns
+  if (amountCol === null && debitCol === null && creditCol === null && dataRows.length > 0) {
+    const numericCols: number[] = [];
+    for (let c = 0; c < headers.length; c++) {
+      if (c === dateCol || c === descriptionCol || c === currencyCol || c === mccCol) continue;
+      const hits = dataRows
+        .slice(0, 25)
+        .filter((r) => {
+          const v = (r[c] ?? '').trim();
+          return v.length > 0 && parseFlexibleAmount(v) !== null && parseFlexibleDate(v) === null;
+        }).length;
+      if (hits >= 2) numericCols.push(c);
+    }
+    if (numericCols.length > 0) {
+      amountCol = numericCols[0];
+      if (balanceCol === null && numericCols.length > 1) {
+        balanceCol = numericCols[numericCols.length - 1];
+      }
+    }
+  }
 
   return {
     dateCol,
@@ -364,28 +411,32 @@ export function detectTabularStructure(
     forcedHeaderRowIndex?: number;
   },
 ): ParsedCsvPreview {
-  let headerRowIndex = 0;
-  if (
-    meta?.forcedHeaderRowIndex !== undefined &&
-    meta.forcedHeaderRowIndex >= 0 &&
-    meta.forcedHeaderRowIndex < allRows.length
-  ) {
-    headerRowIndex = meta.forcedHeaderRowIndex;
+  let headerRowIndex = -1;
+  if (meta?.forcedHeaderRowIndex !== undefined) {
+    if (meta.forcedHeaderRowIndex === -1) {
+      headerRowIndex = -1;
+    } else if (meta.forcedHeaderRowIndex >= 0 && meta.forcedHeaderRowIndex < allRows.length) {
+      headerRowIndex = meta.forcedHeaderRowIndex;
+    }
   } else {
-    let bestScore = -1;
+    let bestScore = 0;
     const scanLimit = Math.min(40, allRows.length);
 
     for (let i = 0; i < scanLimit; i++) {
       const score = scoreHeaderRow(allRows[i]);
-      if (score > bestScore && allRows[i].length >= 2) {
+      if (score > bestScore) {
         bestScore = score;
         headerRowIndex = i;
       }
     }
   }
 
-  const headers = allRows[headerRowIndex] ?? [];
-  const rows = allRows.slice(headerRowIndex + 1);
+  const maxCols = allRows.reduce((m, r) => Math.max(m, r.length), 0);
+  const headers =
+    headerRowIndex >= 0
+      ? (allRows[headerRowIndex] ?? [])
+      : Array.from({ length: maxCols }, (_, i) => `Кол. ${i + 1}`);
+  const rows = headerRowIndex >= 0 ? allRows.slice(headerRowIndex + 1) : allRows;
   const mapping = guessMapping(headers, rows);
 
   return {
@@ -885,6 +936,25 @@ export function extractTransactionsFromPdfLines(
   });
 
   return result;
+}
+
+export function extractTransactionsFromExcelLines(
+  allRows: string[][],
+  fallbackCurrency: CurrencyCode,
+): RawTransaction[] {
+  const lines: string[] = [];
+  for (const row of allRows) {
+    const joined = row
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0)
+      .join('  ');
+    if (!joined) continue;
+    for (const part of joined.split(/\r?\n/)) {
+      const cleaned = part.trim();
+      if (cleaned) lines.push(cleaned);
+    }
+  }
+  return extractTransactionsFromPdfLines(lines, fallbackCurrency);
 }
 
 function toRuDate(iso: string): string {
