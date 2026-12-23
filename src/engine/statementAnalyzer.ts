@@ -298,6 +298,7 @@ export function analyzeStatement(
 
   for (const group of groups.values()) {
     if (group.txs.length < 2) continue;
+    if (!/\p{L}/u.test(group.key)) continue;
 
     const spanDays = diffDays(group.txs[0].date, group.txs[group.txs.length - 1].date);
     if (spanDays < 5) continue;

@@ -228,4 +228,23 @@ describe('statementParser', () => {
     expect(txs[0].amount).toBe(-45.6);
     expect(txs[2].amount).toBe(1500);
   });
+
+  it('never picks "Сумма операции" as descriptionCol when a text description column exists', () => {
+    const matrix: string[][] = [
+      ['Дата операции', 'Дата отражения', 'Сумма операции', 'Валюта', 'Операция'],
+      ['21.12.2026', '21.12.2026', '730.8 BYN', 'BYN', 'Зачисление Аванс (заработная плата)'],
+      ['22.12.2026', '22.12.2026', '-45.60 BYN', 'BYN', 'Оплата товаров SANTA-104 MINSK'],
+    ];
+
+    const preview = detectTabularStructure(matrix, { sourceFormat: 'csv' });
+    expect(preview.mapping.amountCol).toBe(2);
+    expect(preview.mapping.descriptionCol).toBe(4);
+
+    const txs = extractTransactionsFromCsv(preview, preview.mapping, 'BYN');
+    expect(txs).toHaveLength(2);
+    expect(txs[0].description).toContain('Зачисление Аванс');
+    expect(txs[0].amount).toBe(730.8);
+    expect(txs[1].description).toContain('SANTA-104');
+    expect(txs[1].amount).toBe(-45.6);
+  });
 });

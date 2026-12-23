@@ -285,6 +285,43 @@ function scoreHeaderRow(cells: string[]): number {
   return score;
 }
 
+function isDateLikeColumn(colIdx: number, dataRows: string[][]): boolean {
+  const sample = dataRows.slice(0, 25).map((r) => (r[colIdx] ?? '').trim()).filter(Boolean);
+  if (sample.length === 0) return false;
+  const hits = sample.filter((v) => parseFlexibleDate(v) !== null).length;
+  return hits / sample.length >= 0.5;
+}
+
+function isAmountLikeColumn(colIdx: number, dataRows: string[][]): boolean {
+  const sample = dataRows.slice(0, 25).map((r) => (r[colIdx] ?? '').trim()).filter(Boolean);
+  if (sample.length === 0) return false;
+  const hits = sample.filter(
+    (v) => parseFlexibleAmount(v) !== null && parseFlexibleDate(v) === null,
+  ).length;
+  return hits / sample.length >= 0.5;
+}
+
+function isCurrencyLikeColumn(colIdx: number, dataRows: string[][]): boolean {
+  const sample = dataRows.slice(0, 25).map((r) => (r[colIdx] ?? '').trim()).filter(Boolean);
+  if (sample.length === 0) return false;
+  const hits = sample.filter((v) => /^(BYN|USD|EUR|RUB|RUR|USDT|Br)$/i.test(v)).length;
+  return hits / sample.length >= 0.5;
+}
+
+function avgLetterCount(colIdx: number, dataRows: string[][]): number {
+  const sample = dataRows.slice(0, 25).map((r) => (r[colIdx] ?? '').trim()).filter(Boolean);
+  if (sample.length === 0) return 0;
+  let total = 0;
+  for (const v of sample) {
+    const withoutCur = v.replace(/\b(BYN|USD|EUR|RUB|RUR|USDT|Br)\b/gi, '');
+    total += withoutCur.match(/\p{L}/gu)?.length ?? 0;
+  }
+  return total / sample.length;
+}
+
+const DESC_EXCLUDED_HEADER_RE =
+  /(сумма|amount|дата|date|время|валют|currency|остаток|баланс|balance|дебет|кредит|debit|credit|mcc|мсс|^№$|^номер)/i;
+
 function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping {
   const lowHeaders = headers.map((h) => h.toLowerCase());
 
@@ -298,9 +335,8 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
 
   let dateCol = findCol(['дата', 'date', 'время']);
   if (dateCol === null && dataRows.length > 0) {
-    // Fallback: first column that parses as a date in sample rows
     for (let c = 0; c < headers.length; c++) {
-      if (dataRows.slice(0, 15).some((r) => parseFlexibleDate(r[c] ?? '') !== null)) {
+      if (isDateLikeColumn(c, dataRows)) {
         dateCol = c;
         break;
       }
@@ -308,33 +344,57 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
   }
   if (dateCol === null) dateCol = 0;
 
+  const excludedForDesc: number[] = [dateCol];
+  for (let c = 0; c < headers.length; c++) {
+    if (c === dateCol) continue;
+    const hdr = headers[c] ?? '';
+    if (
+      DESC_EXCLUDED_HEADER_RE.test(hdr) ||
+      isAmountLikeColumn(c, dataRows) ||
+      isDateLikeColumn(c, dataRows) ||
+      isCurrencyLikeColumn(c, dataRows)
+    ) {
+      excludedForDesc.push(c);
+    }
+  }
+
   let descriptionCol = findCol(
     [
       'описание',
       'назначение',
+      'содержан',
       'детали',
       'контрагент',
       'мерчант',
       'торгов',
       'место',
+      'наименован',
+      'получател',
+      'информац',
+      'комментар',
+      'примечан',
       'description',
       'merchant',
       'memo',
+      'details',
       'операц',
     ],
-    [dateCol],
+    excludedForDesc,
   );
-  if (descriptionCol === null && dataRows.length > 0 && headers.length > 1) {
-    let bestCol = Math.min(1, headers.length - 1);
-    let bestAvgLen = -1;
-    for (let c = 0; c < headers.length; c++) {
-      if (c === dateCol) continue;
-      const sample = dataRows.slice(0, 15).map((r) => (r[c] ?? '').trim());
-      const avgLen =
-        sample.reduce((sum, v) => sum + (parseFlexibleAmount(v) === null ? v.length : 0), 0) /
-        Math.max(1, sample.length);
-      if (avgLen > bestAvgLen) {
-        bestAvgLen = avgLen;
+  if (descriptionCol === null && headers.length > 1) {
+    const candidates = headers
+      .map((_, c) => c)
+      .filter((c) => !excludedForDesc.includes(c));
+    const pool =
+      candidates.length > 0
+        ? candidates
+        : headers.map((_, c) => c).filter((c) => c !== dateCol);
+    let bestCol = pool[0] ?? Math.min(1, Math.max(0, headers.length - 1));
+    let bestLetters = -1;
+    for (const c of pool) {
+      const letters = avgLetterCount(c, dataRows);
+      if (letters > bestLetters) {
+        bestLetters = letters;
         bestCol = c;
       }
     }
@@ -352,16 +412,42 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
     ['кредит', 'зачисление', 'приход', 'credit', 'inflow'],
     [dateCol, descriptionCol],
   );
-  let amountCol =
-    debitCol !== null && creditCol !== null
-      ? null
-      : findCol(['сумма', 'amount', 'итого', 'sum'], [dateCol, descriptionCol]);
+
+  let amountCol: number | null = null;
+  if (debitCol === null || creditCol === null) {
+    const amtPatterns = ['сумма в валюте сч', 'сумма по сч', 'сумма', 'amount', 'итого', 'sum'];
+    for (const pat of amtPatterns) {
+      const idx = lowHeaders.findIndex(
+        (h, i) =>
+          i !== dateCol &&
+          i !== descriptionCol &&
+          h.includes(pat) &&
+          (dataRows.length === 0 || isAmountLikeColumn(i, dataRows)),
+      );
+      if (idx !== -1) {
+        amountCol = idx;
+        break;
+      }
+    }
+    if (amountCol === null) {
+      amountCol = findCol(amtPatterns, [dateCol, descriptionCol]);
+    }
+  }
 
   const typeCol = findCol(
     ['тип', 'направлен', 'вид операц', 'дт/кт', 'd/c', 'type', 'direction'],
     [dateCol, descriptionCol],
   );
-  const currencyCol = findCol(['валюта', 'currency', 'вал'], [dateCol, descriptionCol]);
+  let currencyCol = findCol(['валюта', 'currency', 'вал'], [dateCol, descriptionCol]);
+  if (currencyCol === null && dataRows.length > 0) {
+    for (let c = 0; c < headers.length; c++) {
+      if (c === dateCol || c === descriptionCol) continue;
+      if (isCurrencyLikeColumn(c, dataRows)) {
+        currencyCol = c;
+        break;
+      }
+    }
+  }
   let balanceCol = findCol(
     ['остаток', 'баланс', 'balance', 'исходящ'],
     [dateCol, descriptionCol],
@@ -373,13 +459,7 @@ function guessMapping(headers: string[], dataRows: string[][]): CsvColumnMapping
     const numericCols: number[] = [];
     for (let c = 0; c < headers.length; c++) {
       if (c === dateCol || c === descriptionCol || c === currencyCol || c === mccCol) continue;
-      const hits = dataRows
-        .slice(0, 25)
-        .filter((r) => {
-          const v = (r[c] ?? '').trim();
-          return v.length > 0 && parseFlexibleAmount(v) !== null && parseFlexibleDate(v) === null;
-        }).length;
-      if (hits >= 2) numericCols.push(c);
+      if (isAmountLikeColumn(c, dataRows)) numericCols.push(c);
     }
     if (numericCols.length > 0) {
       amountCol = numericCols[0];

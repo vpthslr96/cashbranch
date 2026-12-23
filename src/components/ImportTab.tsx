@@ -455,6 +455,35 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
   const monthsInScope = auditMonth === 'all' ? Math.max(1, audit.availableMonths.length) : 1;
   const perMonthCutSavings = Math.round(monthlyCutSavings / monthsInScope);
 
+  const colSamples = useMemo(() => {
+    if (!csvPreview) return [];
+    return csvPreview.headers.map((_, idx) => {
+      for (const row of csvPreview.rows.slice(0, 12)) {
+        const val = (row[idx] ?? '').trim();
+        if (val) return val.length > 26 ? `${val.slice(0, 26)}…` : val;
+      }
+      return '';
+    });
+  }, [csvPreview]);
+
+  const formatColOption = (header: string, idx: number) => {
+    const base = header || `Кол. ${idx + 1}`;
+    const sample = colSamples[idx];
+    return sample ? `${base} (напр.: «${sample}»)` : base;
+  };
+
+  const descLooksNumeric = useMemo(() => {
+    if (sourceKind !== 'tabular' || parseMode !== 'columns' || transactions.length === 0) {
+      return false;
+    }
+    const sample = transactions.slice(0, 20);
+    const numOnlyCount = sample.filter((tx) => {
+      const stripped = tx.description.replace(/\b(BYN|USD|EUR|RUB|RUR|USDT|Br)\b/gi, '');
+      return (stripped.match(/\p{L}/gu)?.length ?? 0) < 2;
+    }).length;
+    return numOnlyCount / sample.length >= 0.6;
+  }, [sourceKind, parseMode, transactions]);
+
   return (
     <div className="space-y-5">
       {/* Dropzone & Privacy */}
@@ -543,7 +572,7 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
       {/* Universal Tabular Column Mapper (Excel / CSV) */}
       {sourceKind === 'tabular' && csvPreview && mapping && (
         <details
-          open={transactions.length === 0}
+          open={transactions.length === 0 || descLooksNumeric}
           className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800/80 dark:bg-slate-900/70"
         >
           <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -588,6 +617,17 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
               </button>
             </div>
           </div>
+
+          {descLooksNumeric && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <span>
+                Похоже, в поле <strong>«Описание / Мерчант»</strong> сейчас выбрана колонка с
+                числами (суммами). Выберите ниже колонку, где указано название магазина или
+                назначение платежа.
+              </span>
+            </div>
+          )}
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {excelWorkbook && excelWorkbook.sheetNames.length > 1 && (
@@ -638,11 +678,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 onChange={(e) => setMapping({ ...mapping, dateCol: Number(e.target.value) })}
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -657,11 +697,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 }
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -678,11 +718,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>— (раздельно Дебет/Кредит)</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -699,11 +739,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>Определять по знаку / тексту</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -720,11 +760,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>Нет</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -741,11 +781,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>Нет</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -762,11 +802,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>Базовая ({data.baseCurrency})</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -783,11 +823,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>Нет</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
 
@@ -804,11 +844,11 @@ export const ImportTab: React.FC<ImportTabProps> = ({ activeScenario }) => {
                 className="mt-1 h-8 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               >
                 <option value={-1}>Нет</option>
-                {csvPreview.headers.map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Кол. ${i + 1}`}
-                  </option>
-                ))}
+                    {csvPreview.headers.map((h, i) => (
+                      <option key={i} value={i}>
+                        {formatColOption(h, i)}
+                      </option>
+                    ))}
               </select>
             </div>
           </div>
